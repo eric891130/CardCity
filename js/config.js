@@ -1,7 +1,7 @@
 // ===== 版本（集中管理）=====
 // VERSION      遊戲顯示版本，只需改這一處（標題、畫面左上角、頁尾都會自動更新）
 // 存檔不跨版本：存檔只有在 VERSION 與寫入時完全相同才讀得進來（見 save.js），所以不需要另外維護存檔格式版本。
-export const VERSION = '0.16.1';
+export const VERSION = '1.1.0';
 export const SAVE_KEY = 'cardCitySave';
 
 export const SIZE = 12;
@@ -31,18 +31,22 @@ export const TERRAIN_NAMES = LANDFORM_NAMES;
 //   group:'resource'  每回合累積的資源 / 點數（stateKey = 存放在 state 的哪個欄位）
 //   group:'capacity'  常駐容量（如人口上限），不是每回合累加；隨建築等級倍增
 //   group:'score'     最終分數：只在遊戲結束時結算，不能拿來花用
+// scope：資源屬於哪一層 —— 'city' 每座城市各自一份、不互通；'empire' 整個帝國共用一份（見 js/cities.js）。
+// resource / capacity 的產出都必須標 scope；score 一律是帝國層級。
 export const OUTPUTS = {
-  gold:          { label:'金幣',     icon:'◈',  group:'resource', stateKey:'gold' },
-  food:          { label:'糧食',     icon:'🌾', group:'resource', stateKey:'storedFood' },
-  maxFood:       { label:'存糧上限', icon:'🍞', group:'capacity' },
-  culturePoints: { label:'文化點',   icon:'🎭', group:'resource', stateKey:'culturePoints' },
-  techPoints:    { label:'科技點',   icon:'🔬', group:'resource', stateKey:'techPoints' },
-  faithPoints:   { label:'信仰點',   icon:'⛪', group:'resource', stateKey:'faith' },
-  population:    { label:'人口上限', icon:'👤', group:'capacity' },
-  buildingScore: { label:'建築分',   icon:'🏛️', group:'score' },
+  gold:          { label:'金幣',     icon:'◈',  group:'resource', scope:'empire', stateKey:'gold' },
+  food:          { label:'糧食',     icon:'🌾', group:'resource', scope:'city',   stateKey:'storedFood' },
+  maxFood:       { label:'存糧上限', icon:'🍞', group:'capacity', scope:'city' },
+  culturePoints: { label:'文化點',   icon:'🎭', group:'resource', scope:'empire', stateKey:'culturePoints' },
+  techPoints:    { label:'科技點',   icon:'🔬', group:'resource', scope:'empire', stateKey:'techPoints' },
+  faithPoints:   { label:'信仰點',   icon:'⛪', group:'resource', scope:'empire', stateKey:'faith' },
+  production:    { label:'生產力',   icon:'⚙️', group:'resource', scope:'city',   stateKey:'production' },
+  population:    { label:'人口上限', icon:'👤', group:'capacity', scope:'city' },
+  buildingScore: { label:'建築分',   icon:'🏛️', group:'score',    scope:'empire' },
 };
-// 每回合的基礎產出（沒有任何建築也會有）
+// 基礎產出：帝國層級的只算一次；城市層級的每座城市各自都有一份。
 export const BASE_PER_TURN = { gold:5, culturePoints:2, techPoints:2, faithPoints:2 };
+export const BASE_CITY_PER_TURN = { production:1 };
 
 //建築的稀有度與抽牌權重
 export const RARITY_CONFIG = {
@@ -58,20 +62,21 @@ export const RARITY_CONFIG = {
 // ============================================================================
 //  id: {
 //    name:'顯示名稱', emoji:'🏠', type:'分類標籤（只是文字）',
-//    cost:{ gold:4, pop:0 },               // pop = 佔用人口（建築存在期間一直佔用，拆除後歸還）
+//    cost:{ gold:4, pop:0 },               // pop = 每增加 1 個工作人口槽占用的人口；0 表示不占用城市人口
 //    upkeep: 0,                            // 建築的維護費
 //    landforms:['plain','hill'],           // 可蓋的地形；省略代表不限
 //    biomes:['grassland','forest'],        // 可蓋的地貌；省略代表不限
 //    preserveForest: true,                 // True代表蓋上去後不會移除森林
 //    requiresRiver:true,                   // 必須建在有河流經過的格子旁（河流位於格子邊界）																													
 //    buildTurns:3,                         // 僅奇觀使用：需要幾個回合完成施工
+//    productionCost:6, productionTurns:3,   // 生產力建造選填；預設成本等於金幣費，工期依城市產出估算
 //	  upgradesTo: ['academy',],             // 升級後轉化成其他建築，沒有升級路線填 null 或留空
 //    effects:[ ...效果... ],                // 見下表；每個效果都是 { type, output, amount, ...專用欄位 }
 //    desc:'...'                            // （選填）不寫就由 effects 自動產生說明；寫了會覆蓋自動說明
 //  }
 //
 //  效果固定格式：{ type:'規則', output:'產出種類', amount:數值, ...專用欄位 }
-//    output 可填 OUTPUTS 的 id（見上方）。持續效果的 amount 會乘上建築等級 Lv1~3；
+//    output 可填 OUTPUTS 的 id（見上方）。一般持續效果 amount 乘以建築工作人口；人口／存糧容量依原規則處理。
 //    onBuild 只在「新蓋出這座建築」或「改造成這座建築」時觸發一次；同卡升級（Lv1→Lv2→Lv3）不會再觸發。
 //    target 可填：單一建築 id、建築 id 陣列、或 'any'（任何建築）。
 //
@@ -85,7 +90,7 @@ export const RARITY_CONFIG = {
 //    radiusBuilding     radius*, target*, cap          半徑 radius 格(正方形)內每座 target 建築 +amount
 //    buildingCount      target*, min*                  全城 target 建築 >= min 座時，+amount（只加一次）
 //    uniqueTypes        cap                            城市裡每一種不同的建築 +amount
-//    adjacentAura       target*                        對每座「相鄰」的 target 建築提供 +amount（升級後加成提高）；amount 填負數 = 汙染
+//    adjacentAura       target*                        對相鄰 target 建築提供 +amount；效果依來源及目標工作人口計算，amount 填負數 = 汙染
 //    adjacentVariety    target, targetType, by, cap    相鄰建築裡每有一「種」不同的 +amount；by:'type' 改成以建築類型計算（多樣性鄰接）
 //    adjacentSame       cap                            每座相鄰的「同類」建築 +amount；填負數 = 擁擠懲罰
 //    adjacentEmpty      cap                            每格相鄰的空地（沒有建築的陸地）+amount（需要留白的建築）
@@ -214,9 +219,7 @@ export const CARDS = {
     landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
     upgradesTo:['hospital','clinic','school'],
     effects:[
-      { type:'points', output:'population', amount:2 },
-      { type:'points', output:'techPoints', amount:1 },
-      { type:'points', output:'culturePoints', amount:1 },
+      { type:'points', output:'population', amount:4 },
       { type:'adjacentSame', output:'gold', amount:-1, cap:3 }
     ]
   },
@@ -852,6 +855,13 @@ export const CARDS = {
       { type:'adjacentEmpty', output:'culturePoints', amount:1, cap:4 }
     ]
   },
+  town_center: {
+    name:'城鎮中心', emoji:'🏘️', type:'城市核心', rarity:'common', isTownCenter:true,
+    cost:{ gold:18, pop:0 }, upkeep:0,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert','snow','wetland'], preserveForest:true,
+    upgradesTo:[],
+    effects:[{ type:'points', output:'population', amount:1 }]
+  },
 };
 
 // ============================================================================
@@ -1068,7 +1078,6 @@ export const TECH_TREE = {
     unlocked: false,
     effects: [
       { type:'unlockBuilding', target:'business_center', mode:'upgradeOnly' },
-      { type:'buildingBonus', target:'house', output:'culturePoints', amount:1 },
       { type:'buildingBonus', target:'house', output:'buildingScore', amount:1 },
       { type:'buildingBonus', target:'market', output:'gold', amount:1 }
     ]
@@ -1482,10 +1491,12 @@ const initialCultures = Object.keys(CULTURE_TREE).filter(id => CULTURE_TREE[id].
 updateDynamicTreeCosts(TECH_TREE, initialTechs);
 updateDynamicTreeCosts(CULTURE_TREE, initialCultures);
 
+// 商店與事件的效果函式：effect(state, city)。城市層級的資源（存糧、人口上限…）要寫在 city 上，
+// 帝國層級的資源（金幣、科技點…）寫在 state 上。
 export const SHOP_ITEMS = [
-  { id: 'blessing', name: '豐收祈福', emoji: '🍞', cost: 15, desc: '立即獲得 8 點存糧與 10 金幣。', effect: (state) => { state.storedFood += 8; state.gold += 10; } },
+  { id: 'blessing', name: '豐收祈福', emoji: '🍞', cost: 15, desc: '立即獲得 8 點存糧與 10 金幣。', effect: (state, city) => { city.storedFood += 8; state.gold += 10; } },
   { id: 'inspiration', name: '靈感湧現', emoji: '🔬', cost: 20, desc: '立即獲得 15 點科技點與 15 點文化點。', effect: (state) => { state.techPoints += 15; state.culturePoints += 15; } },
-  { id: 'growth', name: '人口增長', emoji: '👤', cost: 25, desc: '永久增加 2 點人口上限。', effect: (state) => { state.bonusPopulation = (Number(state.bonusPopulation) || 0) + 2; } },
+  { id: 'growth', name: '人口增長', emoji: '👤', cost: 25, desc: '永久增加 2 點人口上限。', effect: (state, city) => { city.bonusPopulation = (Number(city.bonusPopulation) || 0) + 2; } },
   { id: 'golden_age', name: '黃金盛世', emoji: '✨', cost: 30, desc: '立即獲得 30 金幣。', effect: (state) => { state.gold += 30; } }
 ];
 
@@ -1500,8 +1511,8 @@ export const MISSION_POOL = [
 ];
 
 export const EVENT_POOL = [
-  { id: 'harvest', title: '豐收祭', desc: '今年風調雨順，民心歡欣！獲得 10 金幣與 5 點存糧。', effect: (s) => { s.gold += 10; s.storedFood += 5; } },
-  { id: 'drought', title: '大旱災', desc: '氣候乾旱導致水源吃緊，存糧消耗 5 點。', effect: (s) => { s.storedFood = Math.max(0, s.storedFood - 5); } },
+  { id: 'harvest', title: '豐收祭', desc: '今年風調雨順，民心歡欣！獲得 10 金幣與 5 點存糧。', effect: (s, city) => { s.gold += 10; city.storedFood += 5; } },
+  { id: 'drought', title: '大旱災', desc: '氣候乾旱導致水源吃緊，存糧消耗 5 點。', effect: (s, city) => { city.storedFood = Math.max(0, city.storedFood - 5); } },
   { id: 'boom', title: '貿易繁榮', desc: '商隊帶來了遠方的特產與資金，獲得 15 金幣。', effect: (s) => { s.gold += 15; } },
   { id: 'storm', title: '暴風雨', desc: '強風吹襲城市，修繕設施花費了 8 金幣。', effect: (s) => { s.gold = Math.max(0, s.gold - 8); } }
 ];

@@ -4,6 +4,7 @@
 import { CARDS, OUTPUTS, LANDFORM_NAMES, BIOME_NAMES, TECH_TREE, CULTURE_TREE, cardPool } from './config.js';
 import { EFFECT_TYPES, TREE_EFFECT_TYPES } from './effects.js';
 import { targetList } from './board.js';
+import { createCity } from './cities.js';
 export { validateBalance } from './balance.js';   // 平衡檢查（改造 1.2 倍規則）；與結構檢查分開，不會在遊戲啟動時打擾玩家
 
 // 舊格式欄位 → 新格式欄位的對照（貼舊程式碼進來時，直接告訴你怎麼改）
@@ -17,6 +18,16 @@ export function validateCards(cards = CARDS, pool = cardPool, trees = { tech: TE
   const landforms = Object.keys(LANDFORM_NAMES);
   const biomes = Object.keys(BIOME_NAMES);
   const outputList = Object.keys(OUTPUTS).join(' / ');
+
+  // 資源範圍：每一種產出都要標明屬於「城市」還是「帝國」，之後結算才知道加到哪一層（見 js/cities.js）
+  const sampleCity = createCity(0);
+  for (const [id, o] of Object.entries(OUTPUTS)) {
+    const where = `OUTPUTS.${id}`;
+    if (['resource', 'capacity'].includes(o.group) && !['city', 'empire'].includes(o.scope)) problems.push(`[${where}] scope 必須是 'city'（每座城市各自一份）或 'empire'（整個帝國共用），目前是 ${o.scope === undefined ? '沒有填' : `"${o.scope}"`}。`);
+    if (o.group === 'score' && o.scope !== undefined && o.scope !== 'empire') problems.push(`[${where}] 分數一律是帝國層級，scope 只能是 'empire'。`);
+    if (o.group === 'resource' && !o.stateKey) problems.push(`[${where}] 資源類產出必須有 stateKey（要加到哪個欄位）。`);
+    if (o.group === 'resource' && o.scope === 'city' && o.stateKey && !(o.stateKey in sampleCity)) problems.push(`[${where}] 城市層級資源的 stateKey "${o.stateKey}" 不是城市物件的欄位（見 cities.js 的 createCity）。`);
+  }
   const typeList = Object.keys(EFFECT_TYPES).join(' / ');
 
   // target 可以是單一 id、id 陣列、或 'any'
@@ -34,7 +45,7 @@ export function validateCards(cards = CARDS, pool = cardPool, trees = { tech: TE
     }
   };
 
-  const CARD_FIELDS = ['name', 'emoji', 'type', 'rarity', 'cost', 'upkeep', 'landforms', 'biomes', 'preserveForest', 'requiresRiver', 'upgradesTo', 'upgradeCost', 'buildTurns', 'effects', 'desc'];
+  const CARD_FIELDS = ['name', 'emoji', 'type', 'rarity', 'cost', 'upkeep', 'landforms', 'biomes', 'preserveForest', 'requiresRiver', 'upgradesTo', 'upgradeCost', 'buildTurns', 'productionCost', 'productionTurns', 'effects', 'desc', 'isTownCenter'];
   for (const id in cards) {
     const c = cards[id], at = `CARDS.${id}`;
     if (typeof c.name !== 'string' || !c.name) bad(at, '缺少 name。');
@@ -47,6 +58,8 @@ export function validateCards(cards = CARDS, pool = cardPool, trees = { tech: TE
       bad(at, `rarity 必須是 common / rare / epic / legendary / wonder 其中之一。`);
     }
     if(c.rarity === 'wonder' && (!Number.isInteger(c.buildTurns) || c.buildTurns < 1)) bad(at, '奇觀需要設定正整數 buildTurns。');
+    if(c.productionCost !== undefined && (!isNum(c.productionCost) || c.productionCost < 1)) bad(at, 'productionCost 必須是至少 1 的數字。');
+    if(c.productionTurns !== undefined && (!Number.isInteger(c.productionTurns) || c.productionTurns < 1)) bad(at, 'productionTurns 必須是正整數。');
     if(c.rarity === 'wonder' && c.upgradesTo && (Array.isArray(c.upgradesTo) ? c.upgradesTo.length > 0 : true)) bad(at, '奇觀不能設定升級或改造目標。');
     if(c.rarity !== 'wonder' && c.buildTurns !== undefined) bad(at, 'buildTurns 只能用於 rarity 為 wonder 的奇觀。');
 
@@ -186,6 +199,11 @@ export function validateCards(cards = CARDS, pool = cardPool, trees = { tech: TE
   new Set(pool.filter((id, i) => pool.indexOf(id) !== i)).forEach(id => bad('cardPool', `"${id}" 重複出現了。`));
   
   for (const id in cards) {
+    if(cards[id].isTownCenter){
+      if(pool.includes(id)) bad(`CARDS.${id}`, '城鎮中心由空地建造，不可加入 cardPool。');
+      if(unlockable.has(id) || upgradeTargets.has(id)) bad(`CARDS.${id}`, '城鎮中心由空地建造，不應透過科技解鎖或建築改造取得。');
+      continue;
+    }
     if(cards[id].rarity === 'wonder' && wonderUnlockable.has(id)) continue;
     if (!pool.includes(id) && !unlockable.has(id) && !upgradeOnlyBuildings.has(id) && !upgradeTargets.has(id)) {
       bad(`CARDS.${id}`, '沒有加進 cardPool、沒有被任何科技解鎖，也無法透過建築升級取得，所以永遠無法取得。');

@@ -5,7 +5,7 @@ button:hover:not(:disabled){filter:brightness(1.14);transform:translateY(-1px)}b
 .topbar{display:flex;justify-content:space-between;align-items:center;padding:17px 22px;border-bottom:1px solid var(--line);background:#111d25dd;position:sticky;top:0;z-index:5;backdrop-filter:blur(12px)}
 .brand{display:flex;gap:11px;align-items:center}.logo{width:39px;height:39px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(135deg,#74d7a5,#3d8c88);color:#10251e;font-size:22px;font-weight:900}.brand h1{font-size:18px;margin:0}.brand small{color:var(--muted)}.top-actions{display:flex;gap:8px}
 
-.stats{display:grid;grid-template-columns:repeat(8,minmax(70px,1fr));gap:6px;padding:6px 22px;max-width:1600px;margin:auto;position:sticky;top:74px;z-index:4;background:#101820ed;backdrop-filter:blur(10px)}.stats .stat {transition: 0.15s;}.stats .stat:hover {border-color: var(--gold);filter: brightness(1.15);}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;padding:6px 22px;max-width:1600px;margin:auto;position:sticky;top:74px;z-index:4;background:#101820ed;backdrop-filter:blur(10px)}.stats .stat {transition: 0.15s;}.stats .stat:hover {border-color: var(--gold);filter: brightness(1.15);}
 .stat{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:5px 8px}.stat label{color:var(--muted);font-size:10px}.stat strong{display:block;font-size:15px;line-height:1.2;margin-top:1px}.stat .small{font-size:9px;color:var(--muted)}
 
 .tab-bar{display:flex;gap:8px;padding:14px 22px 0;max-width:1600px;margin:auto;border-bottom:1px solid var(--line);background:#101820}
@@ -39,7 +39,7 @@ button:hover:not(:disabled){filter:brightness(1.14);transform:translateY(-1px)}b
 
 .layout{display:grid;grid-template-columns:minmax(480px,1.4fr) minmax(340px,1fr);gap:14px;padding:14px 22px 24px;max-width:1600px;margin:auto}.panel{background:#17252eeb;border:1px solid var(--line);border-radius:15px;overflow:hidden;min-width:0}.panel-head{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line);gap:10px}.panel-head h2{font-size:15px;margin:0}.panel-head p{margin:3px 0 0;color:var(--muted);font-size:12px}.board-wrap{padding:14px}
 .board {display: grid;grid-template-columns: repeat(var(--board-size, 12), minmax(0, 1fr));gap: 4px;width: 100%;max-width: 100%;margin: auto;}
-.cell {aspect-ratio: 1 / 1;position: relative;border: 1px solid #536b70;border-radius: 8px;padding: 0;display: flex;align-items: center;justify-content: center;flex-direction: column;overflow: hidden;min-width: 0;background: #567b58;}
+.cell {aspect-ratio: 1 / 1;position: relative;border: 1px solid #536b70;border-radius: 8px;padding: 0;display: flex;align-items: center;justify-content: center;flex-direction: column;overflow: visible;min-width: 0;background: #567b58;}
 .cell .building-level-icons{display:flex;align-items:center;justify-content:center;flex-shrink:0}.cell .building-level-icons .emoji{font-size:clamp(10px,1.6vw,20px);line-height:1;text-shadow:0 2px 4px #0007}.cell .building-level-icons.level-2{gap:0}.cell .building-level-icons.level-3{display:grid;grid-template-columns:repeat(2,auto);grid-template-rows:repeat(2,auto);column-gap:0;row-gap:0}.cell .building-level-icons.level-3 .emoji:first-child{grid-column:1 / 3;justify-self:center}.cell .building-level-icons.level-3 .emoji{font-size:clamp(9px,1.2vw,16px)}
 
 /* ===== 地形地貌的渲染(會決定渲染順序!越優先的越前面) ===== */
@@ -65,9 +65,21 @@ button:hover:not(:disabled){filter:brightness(1.14);transform:translateY(-1px)}b
 /* 河流沿棋盤格邊界流動，不再佔據整個格子。 */.river-edge{position:absolute;z-index:3;display:block;background:linear-gradient(90deg,#5cc9ef,#1684c5,#83e4f5);box-shadow:0 0 3px #032d4f;pointer-events:none}.river-n{left:-1px;right:-1px;top:-1px;height:5px}.river-s{left:-1px;right:-1px;bottom:-1px;height:5px}.river-w{top:-1px;bottom:-1px;left:-1px;width:5px}.river-e{top:-1px;bottom:-1px;right:-1px;width:5px}
 .cell.empty{cursor:pointer}.cell.empty:hover{outline:2px solid var(--gold);outline-offset:1px;filter:brightness(1.13)}.cell .terrain{position:absolute;top:2px;left:3px;font-size:clamp(7px,0.7vw,10px);opacity:.9}.cell .biome{position:absolute;top:2px;right:3px;font-size:clamp(7px,0.7vw,10px);opacity:.95}.cell .emoji{font-size:clamp(18px,3vw,29px);line-height:1.1;text-shadow:0 2px 4px #0007}.cell .bname{font-size:clamp(8px,.9vw,11px);font-weight:700;text-shadow:0 1px 3px #000;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 2px}.cell .bonus{position:absolute;bottom:3px;right:4px;font-size:9px;background:#10251edb;padding:1px 3px;border-radius:4px;color:#b8ffd7}.cell.selected{outline:3px solid var(--gold);outline-offset:1px}.cell.occupied{border-color:#b7d6c2;box-shadow:inset 0 0 0 1px #10251e80}
 .cell.inspected {border: 2px solid var(--gold) !important; box-shadow: 0 0 10px rgba(212, 160, 23, 0.6);z-index: 2;}
+.cell .city-boundary{position:absolute;z-index:3;display:block;background:var(--city-color,#fff);box-shadow:0 0 0 1px #101820,0 0 0 2px #ffffffaa;pointer-events:none}
+.cell .city-boundary-n{left:-2px;right:-2px;top:-3px;height:3px}
+.cell .city-boundary-e{top:-2px;bottom:-2px;right:-3px;width:3px}
+.cell .city-boundary-s{left:-2px;right:-2px;bottom:-3px;height:3px}
+.cell .city-boundary-w{top:-2px;bottom:-2px;left:-3px;width:3px}
 .board.hide-building-output .cell .bonus{display:none}
 
 .legend{display:flex;flex-wrap:wrap;gap:8px;padding:0 14px 14px;color:var(--muted);font-size:11px}.legend span{display:flex;align-items:center;gap:5px}.swatch{width:10px;height:10px;border-radius:3px;display:inline-block}
+.town-center-city-output{display:grid;gap:4px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:#101820;font-size:11px;color:var(--muted)}
+.town-center-city-output b{color:var(--green)}
+.production-panel{display:grid;gap:10px}.production-summary{display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px 10px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#101820}.production-summary strong{color:var(--text)}.production-summary>span{color:var(--gold);font-size:16px;font-weight:800}.production-summary small{grid-column:1/-1;color:var(--muted);font-size:10px}.production-builder{display:grid;gap:6px}.production-builder label{color:var(--text);font-weight:700;font-size:11px}.production-builder select{width:100%;min-width:0;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:#101820;color:var(--text)}.production-builder small,.production-queue-item small{color:var(--muted);font-size:10px}.production-builder button{width:100%;padding:7px}.production-queue{display:grid;gap:7px}.production-empty{padding:8px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);font-size:11px;text-align:center}.production-queue-item{display:grid;gap:5px;padding:9px;border:1px solid var(--line);border-radius:8px;background:#101820}.production-queue-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.production-queue-heading strong{color:var(--text);font-size:11px}.production-queue-heading span{color:var(--gold);font-size:10px;text-align:right}.production-progress{height:6px;overflow:hidden;border-radius:99px;background:#263740}.production-progress i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#e5ad42,#ffe18c);transition:width .2s}
+.resource-breakdown{display:grid;gap:7px}
+.resource-breakdown-row{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#101820}
+.resource-breakdown-row strong{color:var(--green)}.resource-breakdown-row small{grid-column:1/-1;color:var(--muted);font-size:10px}
+.resource-breakdown-row.empire{border-style:dashed}.resource-breakdown-total{margin:12px 0 0;color:var(--gold)!important;font-weight:700}.resource-breakdown-note{color:var(--muted);font-size:10px}
 .right-col{display:flex;flex-direction:column;gap:14px}.section-body{padding:13px 15px}.mission{padding:10px 11px;border:1px solid var(--line);border-radius:10px;margin-bottom:9px;background:#1d2d37}.mission:last-child{margin-bottom:0}.mission-title{display:flex;justify-content:space-between;gap:8px;font-weight:700}.mission p{color:var(--muted);margin:4px 0 8px;font-size:12px}.progress{height:6px;background:#344650;border-radius:99px;overflow:hidden}.progress i{display:block;height:100%;background:var(--green);border-radius:99px}.reward{font-size:11px;color:var(--gold);margin-top:6px}
 .hand{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}.card{min-width:0;text-align:left;padding:9px 7px;background:linear-gradient(160deg,#2a3f4a,#1e3039);border:1px solid #49616b;border-radius:11px;display:flex;flex-direction:column;gap:5px;min-height:145px;position:relative}.card.active{border:2px solid var(--gold);padding:8px 6px;box-shadow:0 0 0 2px #f4c86a22}.card .c-emoji{font-size:25px}.card .c-name{font-weight:800;font-size:12px}.card .c-desc{font-size:10px;color:var(--muted);line-height:1.35;flex:1}.card .cost{font-size:10px;color:var(--gold);font-weight:700}.card .type{font-size:9px;text-transform:uppercase;color:#9ed9f7}
 .card-actions{display:flex;gap:4px;margin-top:2px}.card-actions button{flex:1;min-width:0;padding:4px 3px;font-size:9px}.card-actions .discard-btn{color:#ffd1cd;border-color:#75464b;background:#3b272c}.card-actions .discard-btn:hover:not(:disabled){background:#57343a}.card-actions .discard-btn.armed{background:#75464b;border-color:#ffaaa3;color:#fff}
@@ -116,3 +128,23 @@ kbd{display:inline-block;min-width:16px;padding:0 4px;margin-left:6px;border:1px
 /* ===== 拆除按鈕（建築資訊面板）===== */
 .danger{background:transparent;border-color:var(--red);color:var(--red)}
 .danger.armed{background:#6a2f36;color:#fff;font-weight:800}
+
+.city-population-summary, .building-workers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  margin: 7px 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+}
+.city-population-summary b, .building-workers b { grid-column: 1 / -1; color: var(--text); }
+.worker-controls { grid-column: 1 / -1; display: flex; gap: 5px; }
+.worker-adjust { flex: 1; padding: 5px 6px; font-size: 10px; }
+.production-queue-item[draggable="true"] { cursor: grab; }
+.production-queue-item.dragging { opacity: .45; }
+.production-queue-item.drag-over { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
+.production-drag-handle { margin-right: 5px; color: var(--muted); cursor: grab; user-select: none; }

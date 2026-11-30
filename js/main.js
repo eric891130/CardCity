@@ -1,8 +1,9 @@
 import { state, setState, soundEnabled, setSoundEnabled, playSound, message } from './state.js';
-import { HAND_LIMIT, LANDFORM_NAMES, BIOME_NAMES, CARDS, TECH_TREE, CULTURE_TREE, MISSION_POOL, EVENT_POOL, cardPool, MAX_TURNS, VERSION, RARITY_CONFIG, updateDynamicTreeCosts} from './config.js';
-import { rand, calculate, terrainMap, availableCardPool, shuffle, drawFromDeck, makeShop, rebuildShop, makeCardOffers, refreshCardShop, calculateTotalScore, getNextMilestone, getScoreBreakdown, getRandomMissions, endTurn, placeCard, placeWonder, demolishCell, previewPlacement, upgradeInspectedBuilding, zeroScores, addLog } from './game.js';
+import { HAND_LIMIT, LANDFORM_NAMES, BIOME_NAMES, CARDS, OUTPUTS, BASE_PER_TURN, TECH_TREE, CULTURE_TREE, MISSION_POOL, EVENT_POOL, cardPool, MAX_TURNS, VERSION, RARITY_CONFIG, updateDynamicTreeCosts} from './config.js';
+import { rand, calculate, terrainMap, createGameState, availableCardPool, shuffle, drawFromDeck, makeShop, rebuildShop, makeCardOffers, refreshCardShop, calculateTotalScore, getNextMilestone, getScoreBreakdown, getRandomMissions, endTurn, placeCard, placeWonder, foundCity, demolishCell, previewPlacement, upgradeInspectedBuilding, upgradeTownCenter, queueBuildingConstruction, reorderCityConstruction, changeBuildingWorkers, addLog } from './game.js';
 import { countBuilding, uniqueBuildingTypes } from './board.js';
-import { renderBoard, renderHand, renderShop, renderMissions, renderWonders, updateAllTabNotifications, renderLog, renderBuildingInfo, buildPlacementTip, setCellTip, moveCellTip, hideCellTip, renderEncyclopedia, } from './render.js';
+import { activeCity, getCities, pickEventCity, cityOfCell, setActiveCity } from './cities.js';
+import { renderBoard, renderHand, renderShop, renderMissions, renderWonders, updateAllTabNotifications, renderLog, renderBuildingInfo, renderProductionPanel, buildPlacementTip, setCellTip, moveCellTip, hideCellTip, renderEncyclopedia, } from './render.js';
 import { TREES, renderTree, openTreeModal, closeTreeModal, unlockSelectedNode } from './trees.js';
 import { writeSave, readSave, applySave } from './save.js';
 import { initKeyboard, SHORTCUT_LIST } from './keys.js';
@@ -71,25 +72,21 @@ function renderStats(){
   $('turnStat').textContent = `${state.turn} / ${MAX_TURNS}`;
   $('phaseStat').textContent = state.gameOver ? '遊戲結束' : '建設階段';
   $('goldStat').textContent = `${state.gold} (${state.perTurn.gold >= 0 ? '+' : ''}${state.perTurn.gold})`;
-  
-  // 顯示目前人口/上限，若有預計增長則以綠色小字標示（例如 +1）
-  const growthText = state.projectedGrowth > 0 ? ` <span style="color:var(--green); font-size:11px;">(+${state.projectedGrowth})</span>` : '';
-  $('popStat').innerHTML = `${state.currentPopulation} / ${state.maxPopulation}${growthText}`;
-  
-  let netFood = state.perTurn.food - state.currentPopulation;
-  $('foodStat').textContent = `${Math.floor(state.storedFood)} / ${state.maxStoredFood} (${netFood >= 0 ? '+' : ''}${netFood})`;
-  $('foodConsumeStat').textContent = `產出 ${state.perTurn.food} / 消耗 ${state.currentPopulation} · 可用人口 ${state.population}`;
-  
-  if(state.storedFood + netFood < 0){
-    $('foodDeficitHint').textContent = '⚠️ 存糧見底！';
-    $('foodDeficitHint').style.color = 'var(--red)';
-  } else if(netFood < 0){
-    $('foodDeficitHint').textContent = '⚠️ 糧食淨值為負（存糧可支撐）';
-    $('foodDeficitHint').style.color = 'var(--orange)';
-  } else {
-    $('foodDeficitHint').textContent = `可用工作人口：${state.population} · 糧食充足`;
-    $('foodDeficitHint').style.color = 'var(--green)';
-  }
+
+  const cities = getCities();
+  const totalPopulation = cities.reduce((total, city) => total + city.currentPopulation, 0);
+  const totalPopulationCapacity = cities.reduce((total, city) => total + city.maxPopulation, 0);
+  const availableWorkers = cities.reduce((total, city) => total + city.population, 0);
+  const storedFood = cities.reduce((total, city) => total + city.storedFood, 0);
+  const maxStoredFood = cities.reduce((total, city) => total + city.maxStoredFood, 0);
+  const foodProduction = cities.reduce((total, city) => total + (city.perTurn.food || 0), 0);
+  const foodConsumption = totalPopulation;
+  const foodNet = foodProduction - foodConsumption;
+  $('populationStat').textContent = `${totalPopulation} / ${totalPopulationCapacity}`;
+  const assignedPopulation = cities.reduce((total, city) => total + (city.assignedPopulation || 0), 0);
+  $('populationHint').textContent = `占用人口 ${assignedPopulation} · 未分配人口 ${availableWorkers}`;
+  $('foodStat').textContent = `${Math.floor(storedFood)} / ${maxStoredFood} (${foodNet >= 0 ? '+' : ''}${foodNet})`;
+  $('foodHint').textContent = `產出 ${foodProduction} / 消耗 ${foodConsumption}`;
   
   $('faithStat').textContent = `${state.faith} (+${state.perTurn.faithPoints})`;
   $('techPointsHeaderStat').textContent = `${state.techPoints} (+${state.perTurn.techPoints})`;
@@ -122,12 +119,16 @@ function renderCityTab(){
   const boardHint = $('cityBoardHint');
   if(boardHint) boardHint.textContent = state.selectedWonder
     ? `已選擇 ${CARDS[state.selectedWonder]?.name || '奇觀'}：點擊符合地形限制的空地開始施工。`
-    : '注意建造建築需要消耗金幣與對應人口！';
+    : '城鎮中心等級決定城市範圍：Lv.1／2／3 分別為半徑 1／2／3 格；虛線區可建立新城市。';
   renderBoard(onBoardCellClick, onCellPointer, onCellLeave);
   renderHand(onHandCardClick, render, onDiscardHandCard);
   renderShop(onShopBuy, render);
   renderLog();
-  renderBuildingInfo(onRenovationClick, onDemolishClick, isDemolishArmed());
+  renderBuildingInfo(onRenovationClick, onDemolishClick, isDemolishArmed(), onFoundCity, onTownCenterUpgradeClick, delta => {
+    const cell = selectedBuildingCell();
+    if(changeBuildingWorkers(cell, delta)) render();
+  });
+  renderProductionPanel(onQueueConstruction, onReorderConstruction);
 
   $('drawBtn').disabled = state.gold < 3 || state.hand.length >= HAND_LIMIT || state.gameOver;
   $('refreshShopBtn').disabled = state.gold < 2 || state.gameOver;
@@ -161,7 +162,7 @@ function renderTradeTab(){
     return `<article class="shop-item"><span class="emoji">${card.emoji}</span><strong>${card.name}</strong><small>建築卡 · 建造費 ${card.cost.gold} ◈ · 販售價 ${price} ◈</small><button data-buy-card="${slot}" ${state.hand.length >= HAND_LIMIT || state.gold < price ? 'disabled' : ''}>購買卡牌 · ${price} ◈</button></article>`;
   }).join('');
   content.innerHTML = `<div class="trade-section"><div class="card-market-heading"><div><h3>建築卡商店</h3><p>每回合隨機販售五張卡牌，稀有度機率與抽手牌相同；刷新費每次增加 5 ◈，回合結束重置為 5 ◈。</p></div><button data-refresh-card-shop ${state.gameOver || state.gold < prices.cardRefreshCost ? 'disabled' : ''}>刷新商品 · ${prices.cardRefreshCost} ◈</button></div><div class="card-market-grid">${offers}</div></div>
-    <div class="trade-section"><h3>糧食交易</h3><p>存糧：${Math.floor(state.storedFood)} / ${state.maxStoredFood}。每筆交易 5 糧食；買價 ${prices.foodBuy} ◈、賣價 ${prices.foodSell} ◈。買糧會推高買價並壓低賣價，賣糧則相反。</p><div class="action-row"><button data-trade="sell" ${state.storedFood < 5 ? 'disabled' : ''}>出售 5 糧食 · +${prices.foodSell} ◈</button><button data-trade="buyFood" ${state.gold < prices.foodBuy || state.storedFood + 5 > state.maxStoredFood ? 'disabled' : ''}>購買 5 糧食 · −${prices.foodBuy} ◈</button></div></div>
+    <div class="trade-section"><h3>糧食交易</h3><p>存糧：${Math.floor(activeCity().storedFood)} / ${activeCity().maxStoredFood}。每筆交易 5 糧食；買價 ${prices.foodBuy} ◈、賣價 ${prices.foodSell} ◈。買糧會推高買價並壓低賣價，賣糧則相反。</p><div class="action-row"><button data-trade="sell" ${activeCity().storedFood < 5 ? 'disabled' : ''}>出售 5 糧食 · +${prices.foodSell} ◈</button><button data-trade="buyFood" ${state.gold < prices.foodBuy || activeCity().storedFood + 5 > activeCity().maxStoredFood ? 'disabled' : ''}>購買 5 糧食 · −${prices.foodBuy} ◈</button></div></div>
     ${tier >= 2 ? `<div class="trade-section"><h3>點數兌換</h3><div class="action-row"><button data-trade="tech" ${state.gold < 12 ? 'disabled' : ''}>購買 5 科技點 · −12 ◈</button><button data-trade="culture" ${state.gold < 12 ? 'disabled' : ''}>購買 5 文化點 · −12 ◈</button></div></div>` : '<div class="trade-section"><h3>進階交易</h3><p>升級市場為商務中心，即可用金幣購買科技點與文化點。</p></div>'}
     ${tier >= 3 ? `<div class="trade-section"><h3>城市股票</h3><p>目前股價：${prices.stockPrice} ◈／股；每回合隨機變動 −5 至 +5 ◈。買入與賣出使用同一價格。持有 ${prices.shares.city || 0} 股。</p>${renderStockChart(prices.stockHistory)}<div class="action-row"><button data-trade="buyStock" ${state.gold < prices.stockPrice ? 'disabled' : ''}>買入 1 股 · −${prices.stockPrice} ◈</button><button data-trade="sellStock" ${!(prices.shares.city > 0) ? 'disabled' : ''}>賣出 1 股 · +${prices.stockPrice} ◈</button></div></div>` : ''}`;
   content.querySelectorAll('[data-buy-card]').forEach(button => button.addEventListener('click', () => {
@@ -182,8 +183,8 @@ function renderTradeTab(){
   });
   content.querySelectorAll('[data-trade]').forEach(button => button.addEventListener('click', () => {
     const action = button.dataset.trade;
-    if(action === 'sell'){ state.storedFood -= 5; state.gold += prices.foodSell; prices.foodSell = Math.min(12, prices.foodSell + 1); prices.foodBuy = Math.max(prices.foodSell + 2, prices.foodBuy - 1); }
-    if(action === 'buyFood'){ state.gold -= prices.foodBuy; state.storedFood += 5; prices.foodBuy = Math.min(20, prices.foodBuy + 1); prices.foodSell = Math.max(1, prices.foodSell - 1); }
+    if(action === 'sell'){ activeCity().storedFood -= 5; state.gold += prices.foodSell; prices.foodSell = Math.min(12, prices.foodSell + 1); prices.foodBuy = Math.max(prices.foodSell + 2, prices.foodBuy - 1); }
+    if(action === 'buyFood'){ state.gold -= prices.foodBuy; activeCity().storedFood += 5; prices.foodBuy = Math.min(20, prices.foodBuy + 1); prices.foodSell = Math.max(1, prices.foodSell - 1); }
     if(action === 'tech'){ state.gold -= 12; state.techPoints += 5; }
     if(action === 'culture'){ state.gold -= 12; state.culturePoints += 5; }
     if(action === 'buyStock'){ state.gold -= prices.stockPrice; prices.shares.city = (prices.shares.city || 0) + 1; }
@@ -201,6 +202,8 @@ function renderStockChart(history){
 
 function onBoardCellClick(c){
   clearPendingDemolish();
+  const owner = cityOfCell(c);
+  if(owner) setActiveCity(owner.id);
   if(state.selectedWonder){
     if(placeWonder(state.selectedWonder, c)) render();
     else render();
@@ -224,16 +227,30 @@ function onBoardCellClick(c){
   state.inspectedCell = {x: c.x, y: c.y};
   if(c.building){
     let d = CARDS[c.building];
-    message(`已選取 ${d.emoji} ${d.name} (Lv.${c.level||1})。升級請打出同類建築卡至此格；Lv.3 可在右側選擇改造。`);
+    message(`已選取 ${d.emoji} ${d.name} (Lv.${c.level||1})。升級請打出同類建築卡至此格；任意等級可在右側選擇改造。`);
   } else if(c.construction){
-    const wonder = CARDS[c.construction.wonderId];
-    message(`${wonder.name}正在施工，還需 ${c.construction.turnsRemaining} 回合完成。`);
+    const buildingId = c.construction.wonderId || c.construction.buildingId;
+    const structure = CARDS[buildingId];
+    message(c.construction.kind === 'production'
+      ? `${structure?.name || '建築'}${c.construction.queued ? '在建設佇列中等待' : '正在施工'}，還需 ${c.construction.turnsRemaining} 回合完成。`
+      : `${structure.name}正在施工，還需 ${c.construction.turnsRemaining} 回合完成。`);
   } else {
     let terrainName = LANDFORM_NAMES[c.landform];
     let biomeName = BIOME_NAMES[c.biome];
-    message(`已選取 ${terrainName}・${biomeName} (座標 ${c.x}, ${c.y})｜選擇手牌後可在此建造。`);
+    const owner = cityOfCell(c);
+    message(owner
+      ? `已選取 ${terrainName}・${biomeName} (座標 ${c.x}, ${c.y}，${owner.name})｜選擇手牌後可在此建造。`
+      : `已選取 ${terrainName}・${biomeName} (座標 ${c.x}, ${c.y})｜此地尚未納入城市，只有城鎮中心可在此建造。`);
   }
   render();
+}
+
+function onQueueConstruction(buildingId, cell){
+  if(queueBuildingConstruction(buildingId, cell)) render();
+}
+
+function onReorderConstruction(sourceId, targetId, after){
+  if(reorderCityConstruction(activeCity(), sourceId, targetId, after)) render();
 }
 
 function onHandCardClick(card){
@@ -397,7 +414,7 @@ function openDeckModal() {
               <div style="font-size:13px; color:var(--text); font-weight:bold;">
                 ${cardData.name} <span style="font-size:10px; color:${rarityInfo.color};">[${rarityInfo.name}]</span>
               </div>
-              <div style="font-size:10px; color:var(--muted);">${cardData.type}建築 · 費用 ${cardData.cost.gold}◈ / ${cardData.cost.pop}👤</div>
+              <div style="font-size:10px; color:var(--muted);">${cardData.type}建築 · 費用 ${cardData.cost.gold}◈${cardData.cost.pop > 0 ? ` · 每工作人口 ${cardData.cost.pop} 人口` : ''}</div>
             </div>
           </div>
           <div class="deck-card-desc">
@@ -494,6 +511,17 @@ function onRenovationClick(targetChoiceId){
   render();
 }
 
+function onFoundCity(){
+  const inspected = state.inspectedCell;
+  const cell = inspected && state.board.find(item => item.x === inspected.x && item.y === inspected.y);
+  if(foundCity(cell)) render();
+}
+
+function onTownCenterUpgradeClick(){
+  clearPendingDemolish();
+  if(upgradeTownCenter()) render();
+}
+
 // 拆除需要連按兩次：第一次進入「確定拆除？」狀態，第二次才真正執行。
 // 換選格子、選牌、升級、結束回合或按 Esc 都會取消確認，避免誤觸旁邊的升級 / 拆除按鈕。
 function onDemolishClick(){
@@ -516,7 +544,7 @@ function onDemolishClick(){
 function onShopBuy(i, item){
   if(state.faith < item.cost) return message('信仰點不足！', true);
   state.faith -= item.cost;
-  item.effect(state);
+  item.effect(state, activeCity());
   playSound('win');
   state.shop.splice(i, 1);
   render();
@@ -535,28 +563,7 @@ function startGame(){
   const mapSeed = pendingUrlSeed ?? randomSeed();
   pendingUrlSeed = null;
   const startingBoard = terrainMap(mapSeed);
-  const startingBuildings = startingBoard.filter(cell => cell.building);
-
-  setState({
-    turn:1, gold:5, faith: 10,
-    maxPopulation:0, bonusPopulation:0, currentPopulation:2, lostPopulation:0, storedFood:5,
-    bonusScore: zeroScores(),      // 建造時永久獲得的分數（onBuild 的 xxxScore）
-    scores: zeroScores(),          // 目前的最終分數（calculate 會重算）
-    unlockedAchievements: [],
-    achievementScore: 0,
-    achievementStartingBuildingCount: startingBuildings.length,
-    achievementStartingBuildingTypes: [...new Set(startingBuildings.map(cell => cell.building))],
-    perTurn: {},                   // 每回合的資源產出（calculate 會重算）
-    techPoints: 0, unlockedTechs: initialTechs,
-    culturePoints: 0, unlockedCultures: initialCultures,
-    activeMissions: [],
-    board:startingBoard, hand:[], deck:[], 
-    shop: [], tradePrices:{ foodBuy:7, foodSell:4, stockPrice:12, stockHistory:[12], shares:{ city:0 }, cardRefreshCost:5, cardOffers:[] },
-	mapSeed,
-    selected:null, log:[],
-    selectedWonder:null,
-    gameOver:false
-  });
+  setState(createGameState({ board: startingBoard, mapSeed, unlockedTechs: initialTechs, unlockedCultures: initialCultures }));
 
   for(let id in TECH_TREE){ TECH_TREE[id].unlocked = initialTechs.includes(id);}
   for(let id in CULTURE_TREE){ CULTURE_TREE[id].unlocked = initialCultures.includes(id); }
@@ -608,7 +615,8 @@ function checkRandomEvent() {
   // 設定為每過 5 回合觸發一次
   if (state.turn > 1 && state.turn % 5 === 0) {
     let randomEvent = EVENT_POOL[Math.floor(Math.random() * EVENT_POOL.length)];
-    randomEvent.effect(state); // 執行事件效果
+    // 事件落在哪座城市：只有一座城市時直接是首都（不消耗亂數）；多座城市時隨機挑一座
+    randomEvent.effect(state, pickEventCity(list => list[Math.floor(Math.random() * list.length)]));
 	
     // 顯示內建的事件彈窗
     $('eventModalTitle').textContent = `🏛️ 城市事件：${randomEvent.title}`;
@@ -732,6 +740,69 @@ $('modalRestart').addEventListener('click', () => {$('modalBackdrop').classList.
 
 $('modalClose').addEventListener('click', () =>$('modalBackdrop').classList.remove('show'));
 
+function showResourceBreakdown(resourceId){
+  if(resourceId === 'population' || resourceId === 'food'){
+    const cities = getCities();
+    const isPopulation = resourceId === 'population';
+    const totalPopulation = cities.reduce((total, city) => total + city.currentPopulation, 0);
+    const totalCapacity = cities.reduce((total, city) => total + city.maxPopulation, 0);
+    const totalFood = cities.reduce((total, city) => total + city.storedFood, 0);
+    const totalFoodCapacity = cities.reduce((total, city) => total + city.maxStoredFood, 0);
+    const totalProduction = cities.reduce((total, city) => total + (city.perTurn.food || 0), 0);
+    let html = `<p style="margin:0 0 10px;">全國${isPopulation ? '人口' : '存糧'}分布</p><div class="resource-breakdown">`;
+    for(const city of cities){
+      if(isPopulation){
+        html += `<div class="resource-breakdown-row"><b>${city.name}</b><strong>${city.currentPopulation} / ${city.maxPopulation} 人</strong><small>可用工人 ${city.population} · 已佔用 ${city.usedPop}</small></div>`;
+      } else {
+        const net = city.perTurn.food - city.currentPopulation;
+        html += `<div class="resource-breakdown-row"><b>${city.name}</b><strong>${Math.floor(city.storedFood)} / ${city.maxStoredFood} 🍞</strong><small>產出 ${city.perTurn.food} · 消耗 ${city.currentPopulation} · 淨值 ${net >= 0 ? '+' : ''}${net} / 回合</small></div>`;
+      }
+    }
+    html += `</div><p class="resource-breakdown-total">全國合計：${isPopulation ? `${totalPopulation} / ${totalCapacity} 人` : `${Math.floor(totalFood)} / ${totalFoodCapacity} 🍞 · 產出 ${totalProduction} / 消耗 ${totalPopulation}`}</p>`;
+    $('modalTitle').textContent = `📊 全國${isPopulation ? '人口' : '存糧'}明細`;
+    $('modalText').innerHTML = html;
+    $('modalRestart').style.display = 'none';
+    $('modalClose').textContent = '關閉';
+    $('modalBackdrop').classList.add('show');
+    return;
+  }
+  const output = OUTPUTS[resourceId];
+  if(!output || output.scope !== 'empire') return;
+  const populationResource = ['techPoints', 'culturePoints'].includes(resourceId);
+  let cumulativePopulation = 0;
+  const rows = getCities().map(city => {
+    const cells = state.board.filter(cell => cell.building && cityOfCell(cell)?.id === city.id);
+    const buildingOutput = cells.reduce((sum, cell) => sum + (Number(cell.stats?.[resourceId]) || 0), 0);
+    const populationOutput = populationResource
+      ? Math.floor((cumulativePopulation + city.currentPopulation) / 10) - Math.floor(cumulativePopulation / 10)
+      : resourceId === 'gold' ? city.currentPopulation : 0;
+    cumulativePopulation += city.currentPopulation;
+    const upkeep = resourceId === 'gold'
+      ? cells.reduce((sum, cell) => sum + (CARDS[cell.building]?.upkeep || 0) * (cell.level || 1), 0)
+      : 0;
+    const net = buildingOutput + populationOutput - upkeep;
+    const parts = [`建築 ${buildingOutput >= 0 ? '+' : ''}${buildingOutput}`];
+    if(populationOutput) parts.push(populationResource ? `人口 +${populationOutput}` : `人口收入 +${populationOutput}`);
+    if(upkeep) parts.push(`維護費 -${upkeep}`);
+    return { city, net, detail:parts.join(' · ') };
+  });
+  const base = Number(BASE_PER_TURN[resourceId]) || 0;
+  const total = Number(state.perTurn[resourceId]) || 0;
+  let html = `<p style="margin:0 0 10px;">每回合 ${output.icon} ${output.label}收支來源</p><div class="resource-breakdown">`;
+  for(const row of rows){
+    const value = `${row.net > 0 ? '+' : ''}${row.net}`;
+    html += `<div class="resource-breakdown-row"><b>${row.city.name}</b><strong>${value}</strong><small>${row.detail}</small></div>`;
+  }
+  html += `<div class="resource-breakdown-row empire"><b>帝國基礎產出</b><strong>+${base}</strong></div>`;
+  html += `</div><p class="resource-breakdown-total">每回合合計：${total >= 0 ? '+' : ''}${total} ${output.icon}</p>`;
+  if(populationResource) html += '<small class="resource-breakdown-note">人口來源依城市順序分配門檻貢獻，所有城市每滿 10 人共增加 1 點。</small>';
+  $('modalTitle').textContent = `📊 ${output.label}來源明細`;
+  $('modalText').innerHTML = html;
+  $('modalRestart').style.display = 'none';
+  $('modalClose').textContent = '關閉';
+  $('modalBackdrop').classList.add('show');
+}
+
 // ===== 點擊頂部統計列的互動處理 ===== //
 // 點擊總分：顯示詳細的分數統計表彈窗
 $('statScoreStat').addEventListener('click', () => {
@@ -754,24 +825,12 @@ $('statScoreStat').addEventListener('click', () => {
   $('modalBackdrop').classList.add('show');
 });
 
-// 點擊科技點：切換到科技樹分頁
-$('statTechStat').addEventListener('click', () => {
-  switchTab('tech');
+document.querySelectorAll('[data-resource-breakdown]').forEach(stat => {
+  stat.addEventListener('click', () => showResourceBreakdown(stat.dataset.resourceBreakdown));
 });
 
-// 點擊文化點：切換到文化樹分頁
-$('statCultureStat').addEventListener('click', () => {
-  switchTab('culture');
-});
-
-// 點擊回合/人口/存糧：切換到城市分頁
+// 點擊回合：切換到城市分頁
 $('statTurnStat').addEventListener('click', () => {
-  switchTab('city');
-});
-$('statPOPStat').addEventListener('click', () => {
-  switchTab('city');
-});
-$('statFoodStat').addEventListener('click', () => {
   switchTab('city');
 });
 // ===== 點擊頂部統計列的互動處理(結束) ===== //

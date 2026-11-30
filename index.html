@@ -21,18 +21,18 @@
 <section class="stats">
   <div class="stat" id="statTurnStat" style="cursor: pointer;" title="點擊切換至城市分頁" >
   <label>回合</label><strong id="turnStat">1 / --</strong><div class="small" id="phaseStat">建設階段</div></div>
-  <div class="stat" id="statPOPStat" style="cursor: pointer;" title="點擊切換至城市分頁" >
-  <label>人口 (👤)</label><strong id="popStat" style="color:var(--orange)">3 / 3</strong><div class="small" id="foodDeficitHint">可用 / 上限</div></div>
-  <div class="stat" id="statFoodStat" style="cursor: pointer;" title="點擊切換至城市分頁" >
-  <label>存糧 (🍞)</label><strong id="foodStat" style="color:var(--green)">5</strong><div class="small" id="foodConsumeStat">產出 / 消耗</div></div>
-  <div class="stat">
+  <div class="stat" id="statPopulationStat" data-resource-breakdown="population" style="cursor: pointer;" title="全國人口；點擊查看各城市差異">
+  <label>全國人口 (👤)</label><strong id="populationStat" style="color:var(--orange)">3 / 3</strong><div class="small" id="populationHint">可用人口總計</div></div>
+  <div class="stat" id="statFoodStat" data-resource-breakdown="food" style="cursor: pointer;" title="全國存糧；點擊查看各城市差異">
+  <label>全國存糧 (🍞)</label><strong id="foodStat" style="color:var(--green)">5</strong><div class="small" id="foodHint">產出 / 消耗</div></div>
+  <div class="stat" id="statGoldStat" data-resource-breakdown="gold" style="cursor: pointer;" title="點擊查看各城市的金幣貢獻">
   <label>金幣 (◈)</label><strong id="goldStat" style="color:var(--gold)">25</strong><div class="small" >收入</div></div>
-  <div class="stat">
+  <div class="stat" id="statFaithStat" data-resource-breakdown="faithPoints" style="cursor: pointer;" title="點擊查看各城市的信仰點貢獻">
   <label>信仰 (⛪)</label><strong id="faithStat" style="color:var(--white)">10 (+2)</strong><div class="small">奇蹟貨幣</div></div>
-  <div class="stat" id="statTechStat" style="cursor: pointer;" title="點擊切換至科技樹分頁" >
-  <label>科技點 (🔬)</label><strong id="techPointsHeaderStat" style="color:var(--blue)">0 (+2)</strong><div class="small">研發點數</div></div>
-  <div class="stat" id="statCultureStat" style="cursor: pointer;" title="點擊切換至文化樹分頁">
-  <label>文化點 (🎭)</label><strong id="culturePointsHeaderStat" style="color:var(--purple)">0 (+2)</strong><div class="small">文化發展點數</div></div>
+  <div class="stat" id="statTechStat" data-resource-breakdown="techPoints" style="cursor: pointer;" title="點擊查看各城市的科技點貢獻" >
+  <label>科技點 (🔬)</label><strong id="techPointsHeaderStat" style="color:var(--blue)">0 (+2)</strong><div class="small">每 10 人口每回合 +1</div></div>
+  <div class="stat" id="statCultureStat" data-resource-breakdown="culturePoints" style="cursor: pointer;" title="點擊查看各城市的文化點貢獻">
+  <label>文化點 (🎭)</label><strong id="culturePointsHeaderStat" style="color:var(--purple)">0 (+2)</strong><div class="small">每 10 人口每回合 +1</div></div>
   <div class="stat" id="statScoreStat" style="cursor: pointer;" title="點擊查看詳細分數來源統計"> 
   <label>總積分 (★)</label><strong id="scoreStat" style="color:var(--gold)">0</strong><div class="small" id="scoreTargetHint">綜合評分</div>
 </section>
@@ -53,11 +53,15 @@
     <section class="panel">
       <div class="panel-head"><div><h2>城市棋盤</h2><p id="cityBoardHint">注意建造建築需要消耗金幣與對應人口！</p></div><div class="action-row"><button id="toggleBuildingOutputBtn" class="subtle" type="button" aria-pressed="true" title="切換棋盤建築產出標示">產出顯示：開</button><button id="cancelBtn" class="subtle">取消選牌 <kbd>Esc</kbd></button></div></div>
       <div class="board-wrap"><div class="board" id="board" aria-label="城市棋盤"></div></div>
-      <div class="legend"><span><i class="swatch" style="background:#527d58"></i>地形：平原</span><span><i class="swatch" style="background:#88764e"></i>丘陵</span><span><i class="swatch" style="background:#367e9b"></i>水域</span><span><i class="swatch" style="background:#7c8586"></i>山地</span><span>｜地貌圖示：🌱草原 🌲森林 🏜️沙漠 ❄️雪地 🌊水域 🌿濕地</span><span>｜藍色邊線：河流</span></div>	  
+      <div class="legend"><span><i class="swatch" style="background:#527d58"></i>地形：平原</span><span><i class="swatch" style="background:#88764e"></i>丘陵</span><span><i class="swatch" style="background:#367e9b"></i>水域</span><span><i class="swatch" style="background:#7c8586"></i>山地</span><span>｜地貌圖示：🌱草原 🌲森林 🏜️沙漠 ❄️雪地 🌊水域 🌿濕地</span><span>｜藍色邊線：河流</span><span>｜彩色邊線：城市領地　虛線：未劃分土地</span></div>
 	  <div class="panel-head"><div><h2>城市紀錄</h2><p>最近發生的事件。</p></div></div>
       <div class="section-body"><div class="log" id="log"></div></div>
     </section>
     <div class="right-col">
+	  <section class="panel wide">
+		<div class="panel-head"><div><h2>系統訊息</h2><p>顯示操作結果與需要處理的提示。</p></div></div>
+		<div class="section-body"><div id="message" class="message" style="margin:0;">請選擇一張建築卡，並點擊符合地形與地貌限制的棋盤格。</div></div>
+	  </section>
 	  <section class="panel wide">
         <div class="panel-head">
           <div><h2>建築資訊</h2><p>打出同類建築卡至原格升級；達 Lv.3 後可選擇改造或拆除。</p></div>
@@ -66,6 +70,10 @@
           尚未選取建築。打出同類建築卡至原格可升級；點擊建築可查看等級、產出，並在 Lv.3 選擇改造或拆除。
         </div>
 		</section>	
+      <section class="panel wide">
+        <div class="panel-head"><div><h2>生產力與建設佇列</h2><p>可先排入地基，生產力會逐回合自動投入；施工位置會立即保留。</p></div></div>
+        <div class="section-body production-panel" id="productionPanel"></div>
+      </section>
       <section class="panel wide">
         <div class="panel-head">
           <div><h2>手牌</h2><p>點擊卡牌或按 1–0 選牌，滑過棋盤格子可預覽產出，點擊放置。</p></div>
@@ -78,12 +86,6 @@
         <div class="panel-head"><div><h2>城市商店</h2><p>花費信仰施放奇蹟；鎖定的商品會保留。</p></div><button id="refreshShopBtn" class="subtle">刷新 · 2 ◈ <kbd>R</kbd></button></div>
         <div class="section-body"><div class="shop-grid" id="shop"></div></div>
         <div class="section-body action-row"><button id="endTurnBtn" class="primary">結束回合 → <kbd>E</kbd></button><span id="endHint" style="font-size:11px;color:var(--muted)">結算產出、糧食消耗與收入</span></div>
-      </section>
-      <section class="panel wide">
-		<div class="panel-head"><div><h2>系統訊息</h2></div></div>
-        <div class="section-body">
-          <div id="message" class="message" style="margin:0;">請選擇一張建築卡，並點擊符合地形與地貌限制的棋盤格。</div>
-        </div>
       </section>
     </div>
   </main>

@@ -295,6 +295,13 @@ function placeStart(rng, map) {
     .map(c => ({ c, score: -d(c) * 2 - c.riverEdges.length * 0.7 - neighbors8(c.x, c.y).filter(i => map[i].landform === 'water').length * 0.5 + rng() }))
     .sort((a, b) => b.score - a.score);
   for (const s of spots.slice(0, 2)) put(s.c, 'tent');
+  // 開局城鎮中心放在農田附近，確保起始建築都落在首都的初始領地內。
+  const startCells = map.filter(c => c.building);
+  const centerSpot = map.filter(c => !c.building && ['plain', 'hill'].includes(c.landform) &&
+      Math.max(Math.abs(c.x - farm.x), Math.abs(c.y - farm.y)) <= 2 &&
+      startCells.every(start => Math.max(Math.abs(c.x - start.x), Math.abs(c.y - start.y)) <= 2))
+    .sort((a, b) => Math.max(Math.abs(a.x - farm.x), Math.abs(a.y - farm.y)) - Math.max(Math.abs(b.x - farm.x), Math.abs(b.y - farm.y)))[0];
+  if (centerSpot) { centerSpot.building = 'town_center'; centerSpot.level = 1; }
   return true;
 }
 
@@ -331,13 +338,15 @@ export function evaluateMap(map) {
   const rivers = riverSegmentCount(map);
   const minCells = Math.min(...Object.keys(CARDS).map(id => map.filter(c => !c.building && landOk(c, id)).length));
   const farmFood = farm ? farmFoodAt(map, farm) : 0;
+  const startCenter = buildings.find(c => c.building === 'town_center');
+  const startWithinCapital = !!startCenter && buildings.every(c => Math.max(Math.abs(c.x - startCenter.x), Math.abs(c.y - startCenter.y)) <= 2);
   const room = farm ? map.filter(c => !c.building && ['plain', 'hill'].includes(c.landform) && Math.max(Math.abs(c.x - farm.x), Math.abs(c.y - farm.y)) <= 2).length : 0;
   const tentsNear = farm ? buildings.filter(c => c.building === 'tent' && Math.max(Math.abs(c.x - farm.x), Math.abs(c.y - farm.y)) <= 3).length : 0;
   const checks = [
     { id: 'lakes', label: `水域不超過 ${g.maxLakes} 塊、最大一塊至少 ${g.minLargestLake} 格`, value: `${lakes.length} 塊 / 最大 ${Math.max(0, ...lakes)} 格`, ok: lakes.length <= g.maxLakes && Math.max(0, ...lakes) >= g.minLargestLake },
     { id: 'rivers', label: `河流總長 ${r.gateMin}～${r.maxTotal} 段`, value: `${rivers} 段`, ok: rivers >= r.gateMin && rivers <= r.maxTotal },
     { id: 'farm', label: `開局農田產出至少 ${g.minFarmFood}`, value: String(farmFood), ok: farmFood >= g.minFarmFood },
-    { id: 'start', label: '開局有農田與 2 座營地，且營地在農田附近', value: `${buildings.length} 座 / 附近營地 ${tentsNear}`, ok: buildings.length === 3 && tentsNear === 2 },
+    { id: 'start', label: '開局有城鎮中心、農田與 2 座營地，且建築都在首都半徑 2 格內', value: `${buildings.length} 座 / 附近營地 ${tentsNear} / 範圍內 ${startWithinCapital}`, ok: buildings.length === 4 && tentsNear === 2 && startWithinCapital },
     { id: 'room', label: `農田半徑 2 格內至少 ${g.minStartRoom} 格可建地（平原 / 丘陵）`, value: `${room} 格`, ok: room >= g.minStartRoom },
     { id: 'clash', label: `相鄰氣候衝突不超過 ${g.maxClash} 對`, value: `${climateClashes(map)} 對`, ok: climateClashes(map) <= g.maxClash },
     { id: 'cards', label: `每種建築至少 ${g.minCellsPerCard} 格可放置`, value: `最少 ${minCells} 格`, ok: minCells >= g.minCellsPerCard }

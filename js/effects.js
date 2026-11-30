@@ -13,10 +13,11 @@
 // ============================================================================
 import { CARDS, OUTPUTS, LANDFORM_NAMES, BIOME_NAMES, TECH_TREE, CULTURE_TREE } from './config.js';
 import { neighbors, buildingsWithin, countMatching, uniqueBuildingTypes, matchesTarget, targetList, riverEdgeCount } from './board.js';
+import { assignedWorkers } from './workers.js';
 
-const buildingInstances = cells => cells.reduce((total, cell) => total + (cell.building ? (cell.level || 1) : 0), 0);
+const buildingInstances = cells => cells.reduce((total, cell) => total + (cell.building ? 1 : 0), 0);
 const matchingInstances = (cells, target, targetType) => cells.reduce((total, cell) =>
-  total + (matchesTarget(cell.building, target, targetType) ? (cell.level || 1) : 0), 0);
+  total + (matchesTarget(cell.building, target, targetType) ? 1 : 0), 0);
 
 // ---------- 建築效果 ----------
 // needs     除了 type/output/amount 以外「必填」的欄位
@@ -103,12 +104,12 @@ export const EFFECT_TYPES = {
   },
   buildingCount: {
     title: '建築數量門檻', phase: 'own', needs: ['min'], optional: ['target', 'targetType'], outputs: ANY_OUTPUT,
-    count: e => countMatching(e.target, e.targetType) >= e.min ? 1 : 0,
+    count: (e, cell) => countMatching(e.target, e.targetType, cell) >= e.min ? 1 : 0,
     cond: e => `全城至少有 ${e.min} 座${names(e.target, e.targetType)}時`
   },
   uniqueTypes: {
     title: '建築種類數量加成', phase: 'own', needs: [], optional: ['cap'], outputs: ANY_OUTPUT, counted: true,
-    count: () => uniqueBuildingTypes(),
+    count: (_e, cell) => uniqueBuildingTypes(cell),
     cond: e => `城市中每一種不同的建築${capText(e, '種')}`
   },
   adjacentAura: {
@@ -126,7 +127,7 @@ export const EFFECT_TYPES = {
 // ---------- 負面鄰接 / 多樣性鄰接：設計說明 ----------
 //  負面鄰接（amount 填負數就會變成懲罰，不需要另外的 type）：
 //    adjacentAura    { target:'house', output:'culturePoints', amount:-1 }
-//                    → 「汙染」：對每座相鄰的住宅，每回合 -1 文化。作用在『別人身上』，會乘上雙方的等級。
+//                    → 「汙染」：對相鄰住宅提供每位工作者 -1 文化；來源與目標的工作人口分別計算。
 //    adjacentBuilding{ target:'house', output:'gold', amount:-1 }
 //                    → 「厭惡」：自己每座相鄰的住宅 -1 金幣。作用在『自己身上』。
 //    adjacentSame    { output:'gold', amount:-1, cap:3 }
@@ -230,8 +231,14 @@ export function emptyStats(){
   for(const id in OUTPUTS) s[id] = 0;
   return s;
 }
-// 每升一級等同增加一座同類建築，因此所有持續效果（包含容量）都隨等級倍增。
-export const levelFactor = (_output, level) => level;
+// 一般持續產出按工作人口計算；容量效果與特殊建築維持各自既有性質。
+export const workerFactor = (_output, workers) => workers;
+const effectFactor = (cell, output) => {
+  const card = CARDS[cell.building];
+  if(card?.isTownCenter) return Math.max(1, Number(cell.level) || 1);
+  if(card?.rarity === 'wonder') return 1;
+  return output === 'population' || output === 'maxFood' ? Math.max(1, Number(cell.level) || 1) : workerFactor(output, assignedWorkers(cell));
+};
 
 // 算出整張棋盤每一格的產出，結果寫入 cell.stats（key 是 OUTPUTS 的 id）
 export function computeCellStats(board){
@@ -245,29 +252,28 @@ export function computeCellStats(board){
   // 第 1 輪：每座建築「自己」的持續效果
   for(const c of board){
     if(!c.building) continue;
-    const lvl = c.level || 1;
     for(const e of CARDS[c.building].effects || []){
       const spec = EFFECT_TYPES[e.type];
       if(!spec || spec.phase !== 'own') continue;
       let n = spec.count(e, c);
       if(spec.counted && e.cap !== undefined) n = Math.min(e.cap, n);
-      c.stats[e.output] += n * (e.amount + boostFor(c.building, e.type)) * levelFactor(e.output, lvl);
+      c.stats[e.output] += n * (e.amount + boostFor(c.building, e.type)) * effectFactor(c, e.output);
     }
   }
   // 第 2 輪：光環。所有建築自己的數值都算完後才套用，結果不會受棋盤迴圈順序影響
   for(const c of board){
     if(!c.building) continue;
-    const lvl = c.level || 1;
     for(const e of CARDS[c.building].effects || []){
       if(!EFFECT_TYPES[e.type] || EFFECT_TYPES[e.type].phase !== 'aura') continue;
-      const amount = (e.amount + boostFor(c.building, e.type)) * levelFactor(e.output, lvl);
-      for(const n of neighbors(c)) if(matchesTarget(n.building, e.target, e.targetType)) n.stats[e.output] += amount * (n.level || 1);
+      const amount = (e.amount + boostFor(c.building, e.type)) * effectFactor(c, e.output);
+      if(amount === 0) continue;
+      for(const n of neighbors(c)) if(matchesTarget(n.building, e.target, e.targetType)) n.stats[e.output] += amount * effectFactor(n, e.output);
     }
   }
   // 第 3 輪：科技 / 文化樹的 buildingBonus（固定值）
   for(const c of board){
     if(!c.building) continue;
-    for(const b of bonuses) if(matchesTarget(c.building, b.target, b.targetType)) c.stats[b.output] += b.amount * (c.level || 1);
+    for(const b of bonuses) if(matchesTarget(c.building, b.target, b.targetType)) c.stats[b.output] += b.amount * effectFactor(c, b.output);
   }
 }
 
@@ -291,12 +297,13 @@ const signed = n => (n > 0 ? '+' : '') + n;
 const ORDER = ['capacity', 'turn', 'build', 'score'];
 function resultPart(e, spec){
   const o = OUTPUTS[e.output];
-  if(!o) return { order: 'turn', prefix: '', body: `${e.output} ${signed(e.amount)}` };
-  if(o.group === 'score') return { order: 'score', prefix: '', body: `${o.label} ${signed(e.amount)}` };
-  if(o.group === 'capacity') return { order: 'capacity', prefix: '', body: `${o.label} ${signed(e.amount)}` };
+  const perWorker = spec.phase !== 'build' && !['population', 'maxFood'].includes(e.output) ? '（每位工作者）' : '';
+  if(!o) return { order: 'turn', prefix: '', body: `${e.output} ${signed(e.amount)}${perWorker}` };
+  if(o.group === 'score') return { order: 'score', prefix: '', body: `${o.label} ${signed(e.amount)}${perWorker}` };
+  if(o.group === 'capacity') return { order: 'capacity', prefix: '', body: `${o.label} ${signed(e.amount)}${perWorker}` };
   return spec.phase === 'build'
     ? { order: 'build', prefix: '獲得 ', body: `${e.amount} ${o.label}` }
-    : { order: 'turn', prefix: '每回合 ', body: `${signed(e.amount)} ${o.label}` };
+    : { order: 'turn', prefix: '每回合 ', body: `${signed(e.amount)} ${o.label}${perWorker}` };
 }
 function joinParts(parts){
   const out = [];

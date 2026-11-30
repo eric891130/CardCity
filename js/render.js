@@ -1,11 +1,15 @@
 import { state, playSound } from './state.js';
+import { cityOfCell, activeCity, townCenterRadius } from './cities.js';
 import { SIZE, CARDS, LANDFORM_NAMES, BIOME_NAMES, SHOP_ITEMS, OUTPUTS, RARITY_CONFIG, TECH_TREE, CULTURE_TREE, cardPool} from './config.js';
-import { canPlace, canPlaceWonder, canAfford, isBuildingUnlocked, isWonderUnlocked } from './game.js';
-import { countBuilding, uniqueBuildingTypes } from './board.js';
+import { canPlace, canPlaceWonder, canAffordAnywhere, isBuildingUnlocked, isWonderUnlocked, availableCardPool } from './game.js';
+import { countBuilding, uniqueBuildingTypes, hasRiver } from './board.js';
 import { describeCard, computeOnBuild } from './effects.js';
 import { hasResearchableNodes } from './trees.js';
+import { constructionProductionCost, constructionTurns } from './production.js';
+import { workerCapacity, assignedWorkers, populationPerWorker, cityAssignedPopulation, cityUnassignedWorkers, maxAssignableWorkers } from './workers.js';
 
 const $ = id => document.getElementById(id);
+const CITY_COLORS = ['#ef4444', '#f97316', '#3b82f6', '#22c55e', '#a855f7', '#ec4899', '#111827', '#9ca3af', '#f8fafc'];
 
 // 記錄上一次的狀態，避免重複觸發音效
 let prevHasMissionReward = false;
@@ -44,13 +48,28 @@ export function renderBoard(onCellClick, onCellPointer, onCellLeave){
   const el=$('board');el.innerHTML='';
   hideCellTip();   // 格子會整批重建，舊的預覽提示一併收起
   const selCard = state.selected ? state.hand.find(h=>h.id===state.selected) : null;
+  const cellsByPosition = new Map(state.board.map(cell => [`${cell.x},${cell.y}`, cell]));
   state.board.forEach(c=>{
     let b=document.createElement('button');
+    const owner = cityOfCell(c);
     let valid = !!selCard && canPlace(selCard, c);
     let validWonder = !!state.selectedWonder && canPlaceWonder(state.selectedWonder, c);
     let isInspected = state.inspectedCell && state.inspectedCell.x === c.x && state.inspectedCell.y === c.y;
+    const cityColor = owner ? CITY_COLORS[(owner.id - 1) % CITY_COLORS.length] : null;
 
-    b.className=`cell landform-${c.landform} biome-${c.biome} ${(c.building || c.construction)?'occupied':'empty'}${valid || validWonder?' selected':''}${isInspected?' inspected':''}`;
+    b.className=`cell landform-${c.landform} biome-${c.biome} ${owner ? `city-${owner.id}` : 'outside-city'} ${(c.building || c.construction)?'occupied':'empty'}${valid || validWonder?' selected':''}${isInspected?' inspected':''}`;
+    if(owner){
+      b.classList.add('city-owned');
+      b.style.setProperty('--city-color', cityColor);
+      b.title = owner.name;
+    } else b.title = '城鎮中心範圍外';
+    const boundaryMarkup = owner ? [
+      ['n', 0, -1], ['e', 1, 0], ['s', 0, 1], ['w', -1, 0]
+    ].filter(([, dx, dy]) => {
+      const neighbor = cellsByPosition.get(`${c.x + dx},${c.y + dy}`);
+      return (neighbor ? cityOfCell(neighbor)?.id : null) !== owner.id;
+    })
+      .map(([side]) => `<span class="city-boundary city-boundary-${side}" aria-hidden="true"></span>`).join('') : '';
     if(valid || validWonder) b.setAttribute('data-ghost', valid ? CARDS[selCard.type].emoji : CARDS[state.selectedWonder].emoji);
     
     let terrainIcon={plain:'·',hill:'⌁',water:'≈',mountain:'▲'}[c.landform] || '·';
@@ -58,12 +77,15 @@ export function renderBoard(onCellClick, onCellPointer, onCellLeave){
     const riverMarkup=(c.riverEdges||[]).map(dir=>`<span class="river-edge river-${dir.toLowerCase()}" aria-hidden="true"></span>`).join('');
     const buildingLevel = Math.max(1, Math.min(3, Math.floor(c.level || 1)));
     const buildingEmoji = c.building ? CARDS[c.building].emoji : '';
-    const buildingIcons = buildingLevel === 1
+    const isTownCenter = c.building && CARDS[c.building].isTownCenter;
+    const buildingName = isTownCenter ? (owner?.name || '城市') : CARDS[c.building]?.name;
+    const buildingIcons = buildingLevel === 1 || CARDS[c.building]?.isTownCenter
       ? `<span class="emoji">${buildingEmoji}</span>`
       : `<span class="building-level-icons level-${buildingLevel}" aria-hidden="true">${Array.from({length:buildingLevel}, () => `<span class="emoji">${buildingEmoji}</span>`).join('')}</span>`;
-    const site = c.construction ? CARDS[c.construction.wonderId] : null;
-    const siteMarkup = site ? `<span class="emoji construction-icon">🏗️</span><span class="bname">${site.name}</span><span class="construction-status">剩 ${c.construction.turnsRemaining} 回合</span>` : '';
-    b.innerHTML=`${riverMarkup}<span class="terrain" title="${LANDFORM_NAMES[c.landform]}">${terrainIcon}</span><span class="biome" title="${BIOME_NAMES[c.biome]}">${biomeIcon}</span>${c.building?`${buildingIcons}<span class="bname">${CARDS[c.building].name}</span><span class="bonus">${formatBonus(c.stats)}</span>`:siteMarkup}`;
+    const site = c.construction ? CARDS[c.construction.wonderId || c.construction.buildingId] : null;
+    const siteMarkup = site ? `<span class="emoji construction-icon">🏗️</span><span class="bname">${site.name}</span><span class="construction-status">${c.construction.kind === 'production' ? (c.construction.queued ? '排隊中' : c.construction.waitingForPlacement ? '待施工處理' : `剩 ${c.construction.turnsRemaining} 回合`) : `剩 ${c.construction.turnsRemaining} 回合`}</span>` : '';
+    const buildingBonus = c.building && !CARDS[c.building].isTownCenter ? `<span class="bonus">${formatBonus(c.stats)}</span>` : '';
+    b.innerHTML=`${riverMarkup}${boundaryMarkup}<span class="terrain" title="${LANDFORM_NAMES[c.landform]}">${terrainIcon}</span><span class="biome" title="${BIOME_NAMES[c.biome]}">${biomeIcon}</span>${c.building?`${buildingIcons}<span class="bname"${isTownCenter ? ` style="color:${cityColor}"` : ''}>${buildingName}</span>${buildingBonus}`:siteMarkup}`;
 	
     b.addEventListener('click',()=>{ if(onCellClick) onCellClick(c); });
     b.addEventListener('mouseenter',(ev)=>{ if(onCellPointer) onCellPointer(c, ev); });
@@ -96,8 +118,9 @@ export function buildPlacementTip(card, cell, pv){
   const d = CARDS[card.type];
   let html = `<div class="tip-title">${d.emoji} ${d.name}<span class="tip-sub">${LANDFORM_NAMES[cell.landform]}・${BIOME_NAMES[cell.biome]} (${cell.x}, ${cell.y})</span></div>`;
   html += pv.upgrade
-    ? `<div class="tip-cost">升級至 Lv.${pv.upgrade.nextLevel}：卡牌 ${pv.upgrade.cardCost} ◈ + 升級 ${pv.upgrade.extraCost} ◈（共 ${pv.upgrade.totalCost} ◈）· 額外 ${d.cost.pop} 👤</div>`
-    : `<div class="tip-cost">建造費用 ${d.cost.gold} ◈ · ${d.cost.pop} 👤</div>`;
+    ? `<div class="tip-cost">升級至 Lv.${pv.upgrade.nextLevel}：卡牌 ${pv.upgrade.cardCost} ◈ + 升級 ${pv.upgrade.extraCost} ◈（共 ${pv.upgrade.totalCost} ◈）</div>`
+    : `<div class="tip-cost">建造費用 ${d.cost.gold} ◈${d.cost.pop > 0 ? ` · 每工作人口占用 ${d.cost.pop} 人口` : ''}</div>`;
+  if(pv.cityFounding) html += `<div class="tip-muted">在此成立新城市（城鎮中心 Lv.1），取得半徑 ${pv.cityRadius || townCenterRadius(1)} 格內尚未劃分的土地。</div>`;
   if(pv.reason) html += `<div class="tip-warn">⚠ ${pv.reason}</div>`;
   if(pv.delta){
     const section = (title, rowDefs, emptyText) => {
@@ -171,7 +194,7 @@ export function renderHand(onCardClick, onToggleLock, onDiscard){
       <span class="card-rarity" style="color: ${rarityInfo.color}; font-size: 10px; font-weight: bold; margin: 2px 0;">[${rarityInfo.name}]</span>
       <span class="type">${d.type}</span>
       <span class="c-desc">${describeCard(d)}</span>
-      <span class="cost">費用: ${d.cost.gold}◈ / ${d.cost.pop}👤</span>
+      <span class="cost">費用: ${d.cost.gold}◈${d.cost.pop > 0 ? ` · 每工作人口占用 ${d.cost.pop} 人口` : ''}</span>
       <div class="card-actions">
         <button class="lock-btn ${card.locked ? 'active' : ''}" title="鎖定卡牌">${card.locked ? '🔒 已鎖定' : '🔓 鎖定'}</button>
         <button class="discard-btn" title="免費丟棄這張手牌" ${state.gameOver ? 'disabled' : ''}>丟棄</button>
@@ -200,7 +223,7 @@ export function renderHand(onCardClick, onToggleLock, onDiscard){
       button.classList.add('armed');
     });
 
-    if(!canAfford(cardType)) b.style.opacity='.62';
+    if(!canAffordAnywhere(cardType)) b.style.opacity='.62';
     el.appendChild(b);
   });
   if(!state.hand.length) el.innerHTML='<div style="color:var(--muted);font-size:12px">手牌已空。</div>';
@@ -336,12 +359,82 @@ export function renderLog(){
   });
 }
 
-export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed) {
+export function renderProductionPanel(onQueue, onReorder){
+  const el = $('productionPanel');
+  if(!el) return;
+  const city = activeCity();
+  const buildingIds = [...new Set(availableCardPool())]
+    .filter(id => CARDS[id] && !CARDS[id].isTownCenter && CARDS[id].rarity !== 'wonder');
+  const inspected = state.inspectedCell;
+  const target = inspected && state.board.find(cell => cell.x === inspected.x && cell.y === inspected.y);
+  const targetCity = target && cityOfCell(target);
+  const targetReady = !!target && !target.building && !target.construction && targetCity?.id === city.id;
+  const options = buildingIds.map(id => {
+    const card = CARDS[id], productionCost = constructionProductionCost(id);
+    const turns = constructionTurns(city, id);
+    return `<option value="${id}">${card.emoji} ${card.name} · ${productionCost} ⚙️ / ${card.cost.gold} ◈${card.cost.pop > 0 ? ` / 每工人 ${card.cost.pop} 人口` : ''} / ${turns} 回合</option>`;
+  }).join('');
+  const queue = city.constructionQueue || [];
+  const queueMarkup = queue.length ? queue.map((project, index) => {
+    const card = CARDS[project.buildingId];
+    const productionSpent = Number(project.productionSpent) || 0;
+    const progress = project.productionCost ? Math.min(100, Math.round(productionSpent / project.productionCost * 100)) : 0;
+    const remaining = project.turnsRemaining;
+    const waiting = index === 0 && productionSpent >= project.productionCost;
+    return `<article class="production-queue-item" draggable="true" data-project-id="${project.id}" title="拖曳以調整施工順序">
+      <div class="production-queue-heading"><strong><span class="production-drag-handle" aria-hidden="true">⠿</span>${index + 1}. ${card?.emoji || '🏗️'} ${card?.name || project.buildingId}</strong><span>${waiting ? '待施工處理' : index === 0 ? `施工中 · 約 ${remaining} 回合` : `排隊中 · 約 ${remaining} 回合後完成`}</span></div>
+      <div class="production-progress"><i style="width:${progress}%"></i></div>
+      <small>位置 (${project.x}, ${project.y}) · 生產力 ${productionSpent} / ${project.productionCost} ⚙️ · 金幣 ${project.goldCost} ◈</small>
+    </article>`;
+  }).join('') : '<div class="production-empty">目前沒有建設項目。</div>';
+
+  el.innerHTML = `<div class="production-summary"><strong>${city.name} 生產力</strong><span>${city.production || 0} ⚙️</span><small>每回合 +${city.perTurn?.production || 0} ⚙️</small></div>
+    <div class="production-builder"><label for="productionBuildingSelect">選擇建築</label><select id="productionBuildingSelect" ${buildingIds.length ? '' : 'disabled'}>${options || '<option value="">沒有可用建築</option>'}</select>
+    <small>${targetReady ? `指定位置：(${target.x}, ${target.y}) · ${city.name}` : '請先選擇本城市領地內的空格作為施工位置。'}</small>
+    <button id="queueBuildingBtn" class="primary" ${targetReady && buildingIds.length ? '' : 'disabled'}>加入建設佇列</button></div>
+    <div class="production-queue">${queueMarkup}</div>`;
+  el.querySelector('#queueBuildingBtn')?.addEventListener('click', () => {
+    if(onQueue && targetReady) onQueue(el.querySelector('#productionBuildingSelect')?.value, target);
+  });
+  let draggedProjectId = null;
+  const queueItems = [...el.querySelectorAll('.production-queue-item')];
+  queueItems.forEach(item => {
+    item.addEventListener('dragstart', event => {
+      draggedProjectId = item.dataset.projectId;
+      item.classList.add('dragging');
+      if(event.dataTransfer){
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', draggedProjectId);
+      }
+    });
+    item.addEventListener('dragover', event => {
+      event.preventDefault();
+      if(event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      item.classList.add('drag-over');
+    });
+    item.addEventListener('dragleave', () => item.classList.remove('drag-over'));
+    item.addEventListener('drop', event => {
+      event.preventDefault();
+      const sourceId = draggedProjectId || event.dataTransfer?.getData('text/plain');
+      if(!sourceId || sourceId === item.dataset.projectId) return;
+      const rect = item.getBoundingClientRect();
+      onReorder?.(sourceId, item.dataset.projectId, event.clientY >= rect.top + rect.height / 2);
+    });
+    item.addEventListener('dragend', () => {
+      draggedProjectId = null;
+      queueItems.forEach(queueItem => queueItem.classList.remove('dragging', 'drag-over'));
+    });
+  });
+}
+
+export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFoundCity, onUpgradeTownCenter, onWorkersChange) {
   let el = $('buildingInfoContent');
   if(!el) return;
 
   if(!state.inspectedCell) {
-    el.innerHTML = '<span style="color:var(--muted)">尚未選取格子。點擊棋盤上的格子來查看地形與建築資訊。</span>';
+    const city = activeCity();
+    const assigned = cityAssignedPopulation(city, state.board);
+    el.innerHTML = `<div class="city-population-summary"><b>${city.name} 人口管理</b><span>總人口 ${city.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(city, state.board)}</span></div><span style="color:var(--muted)">尚未選取格子。點擊棋盤上的格子來查看地形與建築資訊。</span>`;
     return;
   }
 
@@ -364,13 +457,27 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed) {
       <div>
         <strong style="font-size:14px; color:var(--text);">地形：${terrainName}</strong>
         <div style="font-size:11px; color:var(--muted);">地貌：${biomeName}</div>
-        <div style="font-size:11px; color:var(--muted);">座標 (${c.x}, ${c.y})${c.construction ? ' · 奇觀施工中' : c.building ? ' · 已有建築' : ' · 可建造'}</div>
+        <div style="font-size:11px; color:var(--muted);">座標 (${c.x}, ${c.y}) · ${cityOfCell(c)?.name || '城鎮中心範圍外'}${c.construction ? (c.construction.kind === 'production' ? ' · 建築施工中' : ' · 奇觀施工中') : c.building ? ' · 已有建築' : ' · 可建造'}</div>
       </div>
     </div>
   `;
+  const selectedCity = cityOfCell(c);
+  if(selectedCity){
+    const assigned = cityAssignedPopulation(selectedCity, state.board);
+    html += `<div class="city-population-summary"><b>${selectedCity.name} 人口管理</b><span>總人口 ${selectedCity.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(selectedCity, state.board)}</span></div>`;
+  }
 
   if(c.construction){
-    const wonder = CARDS[c.construction.wonderId];
+    const buildingId = c.construction.wonderId || c.construction.buildingId;
+    const wonder = CARDS[buildingId];
+    if(c.construction.kind === 'production'){
+      const project = cityOfCell(c)?.constructionQueue?.find(item => item.id === c.construction.projectId);
+      html += `<hr style="border:none; border-top:1px solid var(--line); margin:10px 0;">
+        <strong style="color:var(--text);">🏗️ ${wonder?.name || '建築'}${c.construction.queued ? '（排隊中）' : '施工中'}</strong>
+        <p style="font-size:11px; color:var(--muted);">位置已由${cityOfCell(c)?.name || '城市'}建設佇列保留。${project ? `生產力 ${Number(project.productionSpent) || 0} / ${project.productionCost} ⚙️ · 金幣 ${project.goldCost} ◈ · 約 ${project.turnsRemaining} 回合` : ''}</p>`;
+      el.innerHTML = html;
+      return;
+    }
     html += `<hr style="border:none; border-top:1px solid var(--line); margin:10px 0;">
       <strong style="color:var(--text);">🏗️ ${wonder.name}施工中</strong>
       <p style="font-size:11px; color:var(--muted);">已投入 ${wonder.cost.gold} ◈ · 尚需 ${c.construction.turnsRemaining} 回合。施工期間此格不能建造其他建築，奇觀不能取消、升級、改造或拆除。</p>`;
@@ -378,10 +485,34 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed) {
     return;
   }
 
+  if(!c.building && !cityOfCell(c)){
+    const center = CARDS.town_center;
+    const validLand = (!center.landforms || center.landforms.includes(c.landform)) && (!center.biomes || center.biomes.includes(c.biome));
+    const canFound = validLand && state.gold >= center.cost.gold && !state.gameOver;
+    html += `<hr style="border:none; border-top:1px solid var(--line); margin:10px 0;"><p style="font-size:11px; color:var(--muted);">此地尚未劃入城市。建造 Lv.1 城鎮中心可成立新城市，並取得周圍 ${townCenterRadius(1)} 格內的未劃分土地。</p><button id="foundCityBtn" class="primary" style="width:100%;" ${canFound ? '' : 'disabled'}>🏘️ 建造城鎮中心 · ${center.cost.gold} ◈</button>`;
+    el.innerHTML = html;
+    el.querySelector('#foundCityBtn')?.addEventListener('click', () => { if(onFoundCity) onFoundCity(); });
+    return;
+  }
+
   // 2. 【建築資訊區塊】如果該格子有建築，則在下方新增這一欄
   if(c.building) {
     let d = CARDS[c.building];
     let lvl = c.level || 1;
+    const owner = cityOfCell(c);
+    if(d.isTownCenter){
+      const foodNet = owner.perTurn.food - owner.currentPopulation;
+      const centerLevel = Math.max(1, Math.min(3, Math.floor(c.level || 1)));
+      const nextLevel = centerLevel + 1;
+      const upgradeCost = d.cost.gold * (centerLevel + 1);
+      const canUpgradeCenter = centerLevel < 3 && state.gold >= upgradeCost && !state.gameOver;
+      html += `<hr style="border:none; border-top:1px solid var(--line); margin:10px 0;"><strong>${d.emoji} ${d.name}｜${owner?.name || '未命名城市'} Lv.${centerLevel}</strong><p style="font-size:11px; color:var(--muted);">領地半徑 ${townCenterRadius(centerLevel)} 格。升級可擴大領地並提升人口上限；城鎮中心不可改造或拆除。</p><div class="town-center-city-output"><b>中心效果：人口上限 +${c.stats.population || 0}</b><b>城市產出與存量</b><span>人口 ${owner.currentPopulation} / ${owner.maxPopulation} · 可用工人 ${owner.population}</span><span>存糧 ${Math.floor(owner.storedFood)} / ${owner.maxStoredFood}</span><span>糧食產出 ${owner.perTurn.food} · 消耗 ${owner.currentPopulation} · 淨值 ${foodNet >= 0 ? '+' : ''}${foodNet} / 回合</span></div>`;
+      if(centerLevel < 3) html += `<button id="upgradeTownCenterBtn" class="primary" style="width:100%; margin-top:8px;" ${canUpgradeCenter ? '' : 'disabled'}>⬆️ 升級至 Lv.${nextLevel} · ${upgradeCost} ◈</button>`;
+      else html += '<div style="margin-top:8px; font-size:11px; color:var(--muted); text-align:center;">已達最高等級 Lv.3。</div>';
+      el.innerHTML = html;
+      el.querySelector('#upgradeTownCenterBtn')?.addEventListener('click', () => { if(onUpgradeTownCenter) onUpgradeTownCenter(); });
+      return;
+    }
     
     // 檢查是否有填寫升級目標
     let hasUpgrade = d.upgradesTo && (!Array.isArray(d.upgradesTo) || d.upgradesTo.length > 0);
@@ -412,6 +543,18 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed) {
       </div>
     `;
 
+    {
+      const capacity = workerCapacity(c);
+      const workers = assignedWorkers(c);
+      const perWorker = populationPerWorker(c);
+      const running = workers > 0;
+      const special = d.isTownCenter || d.rarity === 'wonder';
+      if(!special && perWorker > 0) {
+        const availableSlots = maxAssignableWorkers(owner, c, state.board);
+        html += `<div class="building-workers"><b>工作人口</b><span>${workers} / ${capacity} 人 · 每位工作者占用 ${perWorker} 人口 · ${running ? '運作中' : '未運作'}</span><div class="worker-controls"><button class="worker-adjust" data-worker-delta="-1" ${workers <= 0 || state.gameOver ? 'disabled' : ''}>−1</button><button class="worker-adjust" data-worker-delta="1" ${workers >= availableSlots || state.gameOver ? 'disabled' : ''}>＋1（需 ${perWorker} 人口）</button><button class="worker-adjust" data-worker-delta="all" ${workers <= 0 || state.gameOver ? 'disabled' : ''}>全部撤回</button></div></div>`;
+      }
+    }
+
     if(d.rarity === 'wonder'){
       html += '<div style="margin-top:8px; font-size:11px; color:var(--gold); text-align:center;">奇觀不可升級、改造或拆除。</div>';
       el.innerHTML = html;
@@ -419,10 +562,10 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed) {
     }
 	
     html += lvl < 3
-      ? `<div style="margin-top:8px; font-size:11px; color:var(--muted); text-align:center;">打出同類建築卡並點擊此格，可升級至 Lv.${lvl + 1}。</div>${hasUpgrade ? '<div style="margin-top:4px; font-size:10px; color:var(--muted); text-align:center;">達 Lv.3 後可使用下方改造路線。</div>' : ''}`
+      ? `<div style="margin-top:8px; font-size:11px; color:var(--muted); text-align:center;">打出同類建築卡並點擊此格，可升級至 Lv.${lvl + 1}，增加工作人口容量。</div>${hasUpgrade ? '<div style="margin-top:4px; font-size:10px; color:var(--muted); text-align:center;">任意等級皆可使用下方改造路線。</div>' : ''}`
       : `<div style="margin-top:8px; font-size:11px; color:var(--muted); text-align:center;">已達最高等級 Lv.3。</div>`;
 
-    // 改造路線保留原有目標，但必須先達到 Lv.3。
+    // 改造路線保留原有目標與解鎖、金幣、河流條件；任意等級皆可改造。
     if(hasUpgrade) {
     let upgradeOptions = Array.isArray(d.upgradesTo) ? d.upgradesTo : [d.upgradesTo];
     
@@ -432,10 +575,12 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed) {
 
       let isUnlocked = isBuildingUnlocked(targetId); // 檢查是否已解鎖
       let upgradeCost = d.upgradeCost ? d.upgradeCost.gold : targetCard.cost.gold;
-      let extraWorkers = Math.max(0, (targetCard.cost.pop || 0) - (d.cost.pop || 0) * lvl);
-      let canUpgrade = lvl >= 3 && isUnlocked && state.gold >= upgradeCost && state.population >= extraWorkers && !state.gameOver;
+      const targetAtLevelOne = { ...c, building:targetId, level:1 };
+      const keptWorkers = Math.min(assignedWorkers(c), maxAssignableWorkers(cityOfCell(c), targetAtLevelOne, state.board, c));
+      const releasedWorkers = assignedWorkers(c) - keptWorkers;
+      let canUpgrade = isUnlocked && state.gold >= upgradeCost && !state.gameOver && (!targetCard.requiresRiver || hasRiver(c));
 
-      let btnLabel = lvl < 3 ? '需達 Lv.3' : !isUnlocked ? `🔒 未解鎖 ${targetCard.name}` : `改造為 ${targetCard.name}`;
+      let btnLabel = !isUnlocked ? `🔒 未解鎖 ${targetCard.name}` : `改造為 ${targetCard.name}`;
       // 改造會觸發目標建築的「建造時一次性獲得」，先告訴玩家能拿到什麼
       const onceGains = computeOnBuild(targetId, c);
       const onceText = Object.keys(onceGains).map(id => {
@@ -446,7 +591,7 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed) {
       html += `
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
           <span style="font-size:11px; color:${isUnlocked ? 'var(--gold)' : 'var(--muted)'};">
-            改造目標：${targetCard.emoji} ${targetCard.name} (${upgradeCost} ◈${extraWorkers ? ` · 額外 ${extraWorkers} 👤` : ''}) ${lvl < 3 ? '<span style="color:var(--muted)">(需先升至 Lv.3)</span>' : !isUnlocked ? '<span style="color:var(--red)">(未解鎖)</span>' : ''}
+            改造目標：${targetCard.emoji} ${targetCard.name} (${upgradeCost} ◈) · 改造後保留工作人口 ${keptWorkers}${releasedWorkers ? `，${releasedWorkers} 人退回未分配` : ''} ${!isUnlocked ? '<span style="color:var(--red)">(未解鎖)</span>' : ''}
           ${onceText ? `<br><span style="color:var(--green)">改造時一次性獲得：${onceText}</span>` : ''}</span>
           <button class="primary upgrade-choice-btn" data-target="${targetId}" style="padding:5px 10px; font-size:11px;" ${!canUpgrade ? 'disabled' : ''}>
             ${btnLabel}
@@ -456,7 +601,7 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed) {
     });
   } else {
       html += `
-        <div style="margin-top:8px; font-size:11px; color:var(--muted); text-align:center;">已達最高等級 Lv.3；此建築沒有改造路線。</div>
+        <div style="margin-top:8px; font-size:11px; color:var(--muted); text-align:center;">此建築沒有改造路線。</div>
       `;
     }
 
@@ -481,6 +626,10 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed) {
     });
   });
 
+  el.querySelectorAll('.worker-adjust').forEach(btn => btn.addEventListener('click', () => {
+    if(onWorkersChange) onWorkersChange(btn.dataset.workerDelta === 'all' ? 'all' : Number(btn.dataset.workerDelta));
+  }));
+
   let dBtn = $('demolishBuildingBtn');
   if(dBtn) {
     dBtn.addEventListener('click', () => {
@@ -491,6 +640,7 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed) {
 
 // 輔助函式：檢查該卡片是由哪個科技、文化或初始卡池解鎖
 function getCardUnlockInfo(cardId) {
+  if(CARDS[cardId]?.isTownCenter) return '可直接在未劃分土地上花費金幣建造，不需要卡牌。';
   const sources = [];
   for (const [kind, tree] of [['tech', TECH_TREE], ['culture', CULTURE_TREE]]) {
     for (const techId in tree) {
@@ -582,7 +732,7 @@ export function renderEncyclopedia() {
               <div style="font-size:14px; font-weight:bold; color:var(--text);">
                 ${card.name} <span style="font-size:10px; color:${rarityInfo.color};">[${rarityInfo.name}]</span>
               </div>
-              <div style="font-size:11px; color:var(--muted);">${card.type}建築 · 費用 ${card.cost.gold}◈ / ${card.cost.pop}👤</div>
+              <div style="font-size:11px; color:var(--muted);">${card.type}建築 · 費用 ${card.cost.gold}◈${card.cost.pop > 0 ? ` · 每工作人口 ${card.cost.pop} 人口` : ''}</div>
             </div>
           </div>
         </div>

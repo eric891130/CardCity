@@ -27,7 +27,10 @@ export function neighbors(cell){
   for(let dy=-1; dy<=1; dy++) for(let dx=-1; dx<=1; dx++){
     if(!dx && !dy) continue;
     const x = cell.x + dx, y = cell.y + dy;
-    if(x>=0 && x<SIZE && y>=0 && y<SIZE) out.push(state.board[y*SIZE + x]);
+    if(x>=0 && x<SIZE && y>=0 && y<SIZE){
+      const neighbor = state.board[y*SIZE + x];
+      if(cell.cityId == null || neighbor.cityId === cell.cityId) out.push(neighbor);
+    }
   }
   return out;
 }
@@ -36,7 +39,7 @@ export function distance(a, b){ return Math.max(Math.abs(a.x-b.x), Math.abs(a.y-
 
 // 範圍內「有建築」的格子（不含自己）
 export function buildingsWithin(cell, radius){
-  return state.board.filter(o => o.building && o !== cell && distance(cell, o) <= radius);
+  return state.board.filter(o => o.building && o !== cell && (cell.cityId == null || o.cityId === cell.cityId) && distance(cell, o) <= radius);
 }
 
 export function countBuilding(type){
@@ -44,13 +47,13 @@ export function countBuilding(type){
   return state.board.reduce((total, cell) => total + (cell.building === type ? (cell.level || 1) : 0), 0);
 }
 // 全城符合 target 的建築總數（target 可為 id / 陣列 / 'any'）
-export function countMatching(target, targetType){
+export function countMatching(target, targetType, cell = null){
   if(!state || !state.board) return 0;
-  return state.board.filter(c => matchesTarget(c.building, target, targetType)).length;
+  return state.board.filter(c => (!cell || cell.cityId == null || c.cityId === cell.cityId) && matchesTarget(c.building, target, targetType)).length;
 }
-export function uniqueBuildingTypes(){
+export function uniqueBuildingTypes(cell = null){
   if(!state || !state.board) return 0;
-  return new Set(state.board.filter(c => c.building).map(c => c.building)).size;
+  return new Set(state.board.filter(c => c.building && (!cell || cell.cityId == null || c.cityId === cell.cityId)).map(c => c.building)).size;
 }
 // 河流以棋盤格邊界表示；riverEdges 儲存 N/E/S/W 方向。
 export function riverEdgeCount(cell){

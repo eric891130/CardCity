@@ -1,4 +1,5 @@
 import { state } from './state.js';
+import { sumCities } from './cities.js';
 
 const builtCount = () => Math.max(0, state.board.filter(cell => cell.building).length - (state.achievementStartingBuildingCount || 0));
 const uniqueBuildingCount = () => new Set(state.board.filter(cell => cell.building && !(state.achievementStartingBuildingTypes || []).includes(cell.building)).map(cell => cell.building)).size;
@@ -10,9 +11,9 @@ export const ACHIEVEMENTS = [
   { id: 'busy_city', title: '街坊開始熱鬧', description: '同時建成 5 座建築。', points: 10, progress: () => [Math.min(builtCount(), 5), 5] },
   { id: 'city_diversity', title: '百業俱興', description: '建造 5 種不同的建築。', points: 15, progress: () => [Math.min(uniqueBuildingCount(), 5), 5] },
   { id: 'master_builder', title: '地標建築', description: '將任一建築升級至 Lv.3。', points: 15, progress: () => [Math.min(highestBuildingLevel(), 3), 3] },
-  { id: 'full_granary', title: '糧倉滿滿', description: '存糧累積至 30。', points: 10, progress: () => [Math.min(Math.floor(state.storedFood || 0), 30), 30] },
+  { id: 'full_granary', title: '糧倉滿滿', description: '存糧累積至 30。', points: 10, progress: () => [Math.min(Math.floor(sumCities('storedFood')), 30), 30] },
   { id: 'scholar_city', title: '學城風氣', description: '累計解鎖 6 項科技與文化。', points: 15, progress: () => [Math.min(unlockedKnowledgeCount(), 6), 6] },
-  { id: 'large_population', title: '人口大城', description: '人口上限達到 20。', points: 20, progress: () => [Math.min(state.maxPopulation || 0, 20), 20] },
+  { id: 'large_population', title: '人口大城', description: '人口上限達到 20。', points: 20, progress: () => [Math.min(sumCities('maxPopulation'), 20), 20] },
   { id: 'rich_city', title: '金庫充盈', description: '持有 100 枚金幣。', points: 15, progress: () => [Math.min(state.gold || 0, 100), 100] }
 ];
 

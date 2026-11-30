@@ -41,6 +41,7 @@ export function renderTree(kind, onNodeClick) {
   const meta = TREES[kind], tree = meta.tree, p = meta.prefix;
   const el = $(meta.containerId);
   if(!el) return;
+  const previousScrollLeft = typeof el.querySelector === 'function' ? (el.querySelector('.tech-tree-scroller')?.scrollLeft || 0) : 0;
   el.innerHTML = '';
   $(meta.pointsStatId).textContent = `${meta.icon} ${state[meta.pointsKey]} 點`;
 
@@ -111,6 +112,7 @@ export function renderTree(kind, onNodeClick) {
 
   scroller.appendChild(wrapper);
   el.appendChild(scroller);
+  scroller.scrollLeft = previousScrollLeft;
 }
 
 // ---------- 節點視窗 ----------
