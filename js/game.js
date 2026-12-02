@@ -52,7 +52,7 @@ export function createGameState({ board, mapSeed, unlockedTechs, unlockedCulture
   const cities = [createCity(CAPITAL_ID)];
   seedLegacyWorkers(cities, board);
   return {
-    turn: 1, gold: 500, faith: 10,
+    turn: 1, gold: 5, faith: 10,
     cities,     // 目前只有首都一座城市
     activeCityId: CAPITAL_ID,
     bonusScore: zeroScores(), scores: zeroScores(),

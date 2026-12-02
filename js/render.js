@@ -10,6 +10,7 @@ import { workerCapacity, assignedWorkers, populationPerWorker, cityAssignedPopul
 
 const $ = id => document.getElementById(id);
 const CITY_COLORS = ['#ef4444', '#f97316', '#3b82f6', '#22c55e', '#a855f7', '#ec4899', '#111827', '#9ca3af', '#f8fafc'];
+let lastProductionBuildingId = null;
 
 // 記錄上一次的狀態，避免重複觸發音效
 let prevHasMissionReward = false;
@@ -38,9 +39,13 @@ function formatStats(s, groups){
   return bits.join('　');
 }
 
-export function renderBoard(onCellClick, onCellPointer, onCellLeave){
+export function renderBoard(onCellClick, onCellPointer, onCellLeave, displayMode = 'output'){
   const boardEl = document.getElementById('board');
   if (!boardEl) return;
+
+  const validDisplayMode = ['off', 'output', 'population'].includes(displayMode) ? displayMode : 'output';
+  boardEl.classList.remove('display-mode-off', 'display-mode-output', 'display-mode-population');
+  boardEl.classList.add(`display-mode-${validDisplayMode}`);
 
   // 將 config.js 中的 SIZE 動態寫入 CSS 變數 --board-size
   boardEl.style.setProperty('--board-size', SIZE);
@@ -84,8 +89,16 @@ export function renderBoard(onCellClick, onCellPointer, onCellLeave){
       : `<span class="building-level-icons level-${buildingLevel}" aria-hidden="true">${Array.from({length:buildingLevel}, () => `<span class="emoji">${buildingEmoji}</span>`).join('')}</span>`;
     const site = c.construction ? CARDS[c.construction.wonderId || c.construction.buildingId] : null;
     const siteMarkup = site ? `<span class="emoji construction-icon">🏗️</span><span class="bname">${site.name}</span><span class="construction-status">${c.construction.kind === 'production' ? (c.construction.queued ? '排隊中' : c.construction.waitingForPlacement ? '待施工處理' : `剩 ${c.construction.turnsRemaining} 回合`) : `剩 ${c.construction.turnsRemaining} 回合`}</span>` : '';
-    const buildingBonus = c.building && !CARDS[c.building].isTownCenter ? `<span class="bonus">${formatBonus(c.stats)}</span>` : '';
-    b.innerHTML=`${riverMarkup}${boundaryMarkup}<span class="terrain" title="${LANDFORM_NAMES[c.landform]}">${terrainIcon}</span><span class="biome" title="${BIOME_NAMES[c.biome]}">${biomeIcon}</span>${c.building?`${buildingIcons}<span class="bname"${isTownCenter ? ` style="color:${cityColor}"` : ''}>${buildingName}</span>${buildingBonus}`:siteMarkup}`;
+    const outputText = c.building && !CARDS[c.building].isTownCenter ? formatBonus(c.stats) : '';
+    const buildingBonus = outputText ? `<span class="tile-output">${outputText}</span>` : '';
+    const workerSlots = c.building ? workerCapacity(c) : 0;
+    const perWorker = c.building ? populationPerWorker(c) : 0;
+    const usedPopulation = c.building ? assignedWorkers(c) * perWorker : 0;
+    const workerPopulationMarkup = workerSlots > 0 && perWorker > 0
+      ? `<span class="tile-population" title="工作人口 ${assignedWorkers(c)} / ${workerSlots} 人">人口 ${usedPopulation} / ${workerSlots * perWorker}</span>`
+      : '';
+    const tileIndicator = buildingBonus || workerPopulationMarkup ? `<span class="tile-indicator">${buildingBonus}${workerPopulationMarkup}</span>` : '';
+    b.innerHTML=`${riverMarkup}${boundaryMarkup}<span class="terrain" title="${LANDFORM_NAMES[c.landform]}">${terrainIcon}</span><span class="biome" title="${BIOME_NAMES[c.biome]}">${biomeIcon}</span>${c.building?`${buildingIcons}<span class="bname"${isTownCenter ? ` style="color:${cityColor}"` : ''}>${buildingName}</span>${tileIndicator}`:siteMarkup}`;
 	
     b.addEventListener('click',()=>{ if(onCellClick) onCellClick(c); });
     b.addEventListener('mouseenter',(ev)=>{ if(onCellPointer) onCellPointer(c, ev); });
@@ -362,6 +375,7 @@ export function renderLog(){
 export function renderProductionPanel(onQueue, onReorder){
   const el = $('productionPanel');
   if(!el) return;
+  const previousSelection = el.querySelector('#productionBuildingSelect')?.value || lastProductionBuildingId;
   const city = activeCity();
   const buildingIds = [...new Set(availableCardPool())]
     .filter(id => CARDS[id] && !CARDS[id].isTownCenter && CARDS[id].rarity !== 'wonder');
@@ -393,6 +407,10 @@ export function renderProductionPanel(onQueue, onReorder){
     <small>${targetReady ? `指定位置：(${target.x}, ${target.y}) · ${city.name}` : '請先選擇本城市領地內的空格作為施工位置。'}</small>
     <button id="queueBuildingBtn" class="primary" ${targetReady && buildingIds.length ? '' : 'disabled'}>加入建設佇列</button></div>
     <div class="production-queue">${queueMarkup}</div>`;
+  const buildingSelect = el.querySelector('#productionBuildingSelect');
+  if(buildingIds.includes(previousSelection)) buildingSelect.value = previousSelection;
+  lastProductionBuildingId = buildingSelect.value || null;
+  buildingSelect.addEventListener('change', () => { lastProductionBuildingId = buildingSelect.value || null; });
   el.querySelector('#queueBuildingBtn')?.addEventListener('click', () => {
     if(onQueue && targetReady) onQueue(el.querySelector('#productionBuildingSelect')?.value, target);
   });

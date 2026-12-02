@@ -127,11 +127,11 @@ export const EFFECT_TYPES = {
 // ---------- 負面鄰接 / 多樣性鄰接：設計說明 ----------
 //  負面鄰接（amount 填負數就會變成懲罰，不需要另外的 type）：
 //    adjacentAura    { target:'house', output:'culturePoints', amount:-1 }
-//                    → 「汙染」：對相鄰住宅提供每位工作者 -1 文化；來源與目標的工作人口分別計算。
+//                    → 「汙染」：對每座相鄰住宅固定 -1 文化，不受來源或目標工作人口影響。
 //    adjacentBuilding{ target:'house', output:'gold', amount:-1 }
-//                    → 「厭惡」：自己每座相鄰的住宅 -1 金幣。作用在『自己身上』。
+//                    → 「厭惡」：自己每座相鄰的住宅固定 -1 金幣。作用在『自己身上』。
 //    adjacentSame    { output:'gold', amount:-1, cap:3 }
-//                    → 「擁擠」：每座相鄰的同類建築 -1 金幣（最多算 3 座），防止同一種建築堆成一團。
+//                    → 「擁擠」：每座相鄰的同類建築固定 -1 金幣（最多算 3 座），防止同一種建築堆成一團。
 //  多樣性鄰接：
 //    adjacentVariety { output:'gold', amount:1, cap:4 }
 //                    → 相鄰的建築裡每多一「種」不同的，+1 金幣（最多 4 種）。
@@ -146,7 +146,7 @@ export const EFFECT_TYPES = {
 export const TREE_EFFECT_TYPES = {
   unlockBuilding: { title: '解鎖建築', needs: ['target'], optional: ['mode', 'replaces'] },
   unlockWonder:  { title: '解鎖奇觀', needs: ['target'], optional: [] },
-  buildingBonus:  { title: '指定建築類型的固定加成（依建築等級倍增）', needs: ['output', 'amount'], optional: ['target', 'targetType'] },
+  buildingBonus:  { title: '指定建築類型的加成（正值依工作人口；負值固定）', needs: ['output', 'amount'], optional: ['target', 'targetType'] },
   effectBoost:    { title: '強化指定建築或類型的某種效果', needs: ['effectType', 'amount'], optional: ['target', 'targetType'] }
 };
 
@@ -231,9 +231,10 @@ export function emptyStats(){
   for(const id in OUTPUTS) s[id] = 0;
   return s;
 }
-// 一般持續產出按工作人口計算；容量效果與特殊建築維持各自既有性質。
+// 一般正向持續產出按工作人口計算；負向效果使用固定值，容量效果與特殊建築維持既有性質。
 export const workerFactor = (_output, workers) => workers;
-const effectFactor = (cell, output) => {
+const effectFactor = (cell, output, amount = 1) => {
+  if(amount < 0) return 1;
   const card = CARDS[cell.building];
   if(card?.isTownCenter) return Math.max(1, Number(cell.level) || 1);
   if(card?.rarity === 'wonder') return 1;
@@ -257,7 +258,8 @@ export function computeCellStats(board){
       if(!spec || spec.phase !== 'own') continue;
       let n = spec.count(e, c);
       if(spec.counted && e.cap !== undefined) n = Math.min(e.cap, n);
-      c.stats[e.output] += n * (e.amount + boostFor(c.building, e.type)) * effectFactor(c, e.output);
+      const amount = e.amount + boostFor(c.building, e.type);
+      c.stats[e.output] += n * amount * effectFactor(c, e.output, amount);
     }
   }
   // 第 2 輪：光環。所有建築自己的數值都算完後才套用，結果不會受棋盤迴圈順序影響
@@ -265,15 +267,16 @@ export function computeCellStats(board){
     if(!c.building) continue;
     for(const e of CARDS[c.building].effects || []){
       if(!EFFECT_TYPES[e.type] || EFFECT_TYPES[e.type].phase !== 'aura') continue;
-      const amount = (e.amount + boostFor(c.building, e.type)) * effectFactor(c, e.output);
+      const unitAmount = e.amount + boostFor(c.building, e.type);
+      const amount = unitAmount * effectFactor(c, e.output, unitAmount);
       if(amount === 0) continue;
-      for(const n of neighbors(c)) if(matchesTarget(n.building, e.target, e.targetType)) n.stats[e.output] += amount * effectFactor(n, e.output);
+      for(const n of neighbors(c)) if(matchesTarget(n.building, e.target, e.targetType)) n.stats[e.output] += amount * effectFactor(n, e.output, unitAmount);
     }
   }
   // 第 3 輪：科技 / 文化樹的 buildingBonus（固定值）
   for(const c of board){
     if(!c.building) continue;
-    for(const b of bonuses) if(matchesTarget(c.building, b.target, b.targetType)) c.stats[b.output] += b.amount * effectFactor(c, b.output);
+    for(const b of bonuses) if(matchesTarget(c.building, b.target, b.targetType)) c.stats[b.output] += b.amount * effectFactor(c, b.output, b.amount);
   }
 }
 
@@ -297,7 +300,7 @@ const signed = n => (n > 0 ? '+' : '') + n;
 const ORDER = ['capacity', 'turn', 'build', 'score'];
 function resultPart(e, spec){
   const o = OUTPUTS[e.output];
-  const perWorker = spec.phase !== 'build' && !['population', 'maxFood'].includes(e.output) ? '（每位工作者）' : '';
+  const perWorker = e.amount < 0 ? '（固定值）' : spec.phase !== 'build' && !['population', 'maxFood'].includes(e.output) ? '（每位工作者）' : '';
   if(!o) return { order: 'turn', prefix: '', body: `${e.output} ${signed(e.amount)}${perWorker}` };
   if(o.group === 'score') return { order: 'score', prefix: '', body: `${o.label} ${signed(e.amount)}${perWorker}` };
   if(o.group === 'capacity') return { order: 'capacity', prefix: '', body: `${o.label} ${signed(e.amount)}${perWorker}` };

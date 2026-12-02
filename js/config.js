@@ -1,7 +1,7 @@
 // ===== 版本（集中管理）=====
 // VERSION      遊戲顯示版本，只需改這一處（標題、畫面左上角、頁尾都會自動更新）
 // 存檔不跨版本：存檔只有在 VERSION 與寫入時完全相同才讀得進來（見 save.js），所以不需要另外維護存檔格式版本。
-export const VERSION = '1.1.0';
+export const VERSION = '1.1.1';
 export const SAVE_KEY = 'cardCitySave';
 
 export const SIZE = 12;
@@ -76,7 +76,7 @@ export const RARITY_CONFIG = {
 //  }
 //
 //  效果固定格式：{ type:'規則', output:'產出種類', amount:數值, ...專用欄位 }
-//    output 可填 OUTPUTS 的 id（見上方）。一般持續效果 amount 乘以建築工作人口；人口／存糧容量依原規則處理。
+//    output 可填 OUTPUTS 的 id（見上方）。正向一般持續效果依工作人口倍率計算；負向效果使用固定值。人口／存糧容量依原規則處理。
 //    onBuild 只在「新蓋出這座建築」或「改造成這座建築」時觸發一次；同卡升級（Lv1→Lv2→Lv3）不會再觸發。
 //    target 可填：單一建築 id、建築 id 陣列、或 'any'（任何建築）。
 //
@@ -90,7 +90,7 @@ export const RARITY_CONFIG = {
 //    radiusBuilding     radius*, target*, cap          半徑 radius 格(正方形)內每座 target 建築 +amount
 //    buildingCount      target*, min*                  全城 target 建築 >= min 座時，+amount（只加一次）
 //    uniqueTypes        cap                            城市裡每一種不同的建築 +amount
-//    adjacentAura       target*                        對相鄰 target 建築提供 +amount；效果依來源及目標工作人口計算，amount 填負數 = 汙染
+//    adjacentAura       target*                        對相鄰 target 建築提供 +amount；正值依來源及目標工作人口計算，負值為固定懲罰
 //    adjacentVariety    target, targetType, by, cap    相鄰建築裡每有一「種」不同的 +amount；by:'type' 改成以建築類型計算（多樣性鄰接）
 //    adjacentSame       cap                            每座相鄰的「同類」建築 +amount；填負數 = 擁擠懲罰
 //    adjacentEmpty      cap                            每格相鄰的空地（沒有建築的陸地）+amount（需要留白的建築）

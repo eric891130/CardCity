@@ -27,6 +27,7 @@ $('tutorialScoreCheckpoints').textContent = scoreCheckpoints.length
 // render() 只更新「頂部統計列」與「目前所在的分頁」；其他分頁在切換過去時才會繪製。
 // 這樣在城市分頁操作時，不會白白重畫科技樹 / 文化樹 / 任務清單。
 let currentTab = 'city';
+let boardIndicatorMode = 'output';
 const treeTabScrollPositions = {
   tech: { pageY: 0, treeX: 0 },
   culture: { pageY: 0, treeX: 0 }
@@ -45,8 +46,10 @@ function render(){
   }
   calculate();
   renderStats();
+  renderHand(onHandCardClick, render, onDiscardHandCard);
+  $('drawBtn').disabled = state.gold < 3 || state.hand.length >= HAND_LIMIT || state.gameOver;
   const seedNote = $('mapSeedNote');
-  if(seedNote) seedNote.textContent = state.mapSeed === undefined ? '' : `🗺️ 地圖種子：${state.mapSeed}（網址後面加上 ?seed=${state.mapSeed} 可以重現這張地圖）`;
+  if(seedNote) seedNote.textContent = state.mapSeed === undefined ? '' : `🗺️ 地圖種子：${state.mapSeed}`;
   updateAllTabNotifications();
 
   switch(currentTab){
@@ -120,8 +123,7 @@ function renderCityTab(){
   if(boardHint) boardHint.textContent = state.selectedWonder
     ? `已選擇 ${CARDS[state.selectedWonder]?.name || '奇觀'}：點擊符合地形限制的空地開始施工。`
     : '城鎮中心等級決定城市範圍：Lv.1／2／3 分別為半徑 1／2／3 格；虛線區可建立新城市。';
-  renderBoard(onBoardCellClick, onCellPointer, onCellLeave);
-  renderHand(onHandCardClick, render, onDiscardHandCard);
+  renderBoard(onBoardCellClick, onCellPointer, onCellLeave, boardIndicatorMode);
   renderShop(onShopBuy, render);
   renderLog();
   renderBuildingInfo(onRenovationClick, onDemolishClick, isDemolishArmed(), onFoundCity, onTownCenterUpgradeClick, delta => {
@@ -130,7 +132,6 @@ function renderCityTab(){
   });
   renderProductionPanel(onQueueConstruction, onReorderConstruction);
 
-  $('drawBtn').disabled = state.gold < 3 || state.hand.length >= HAND_LIMIT || state.gameOver;
   $('refreshShopBtn').disabled = state.gold < 2 || state.gameOver;
   $('endTurnBtn').disabled = state.gameOver;
   $('cancelBtn').disabled = !state.selected && !state.selectedWonder;
@@ -696,6 +697,50 @@ $('drawBtn').addEventListener('click', () => {
   message(`抽到 ${CARDS[c.type].name}。`, false, true);
 });
 
+async function animateToolbarPieces(pieces, opening){
+  if(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const hidden = { opacity:0, transform:'translateX(-24px)', clipPath:'inset(0 100% 0 0)' };
+  const visible = { opacity:1, transform:'translateX(0)', clipPath:'inset(0 0 0 0)' };
+  await Promise.all(pieces.map(piece => piece.animate(opening ? [hidden, visible] : [visible, hidden], {
+    duration:260, easing:'cubic-bezier(.2,.75,.25,1)'
+  }).finished.catch(() => {})));
+}
+
+$('toggleTopbarBtn').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  if(button.dataset.animating === 'true') return;
+  button.dataset.animating = 'true';
+  const topbar = document.querySelector('.topbar');
+  const stats = document.querySelector('.stats');
+  const collapsed = !topbar.classList.contains('collapsed');
+  const pieces = [topbar.querySelector('.brand'), topbar.querySelector('.topbar-seed-note'), topbar.querySelector('.top-actions')];
+  if(collapsed){
+    await animateToolbarPieces(pieces, false);
+    stats.append(button);
+    topbar.classList.add('collapsed');
+    stats.classList.add('has-toolbar-toggle');
+  } else {
+    stats.classList.remove('has-toolbar-toggle');
+    topbar.classList.remove('collapsed');
+    topbar.querySelector('.brand').prepend(button);
+    await animateToolbarPieces(pieces, true);
+  }
+  button.setAttribute('aria-expanded', String(!collapsed));
+  button.title = collapsed ? '展開頂部工具列' : '收合頂部工具列';
+  button.setAttribute('aria-label', button.title);
+  delete button.dataset.animating;
+});
+
+$('toggleHandBtn').addEventListener('click', event => {
+  const button = event.currentTarget;
+  const handDock = button.closest('.hand-dock-shell');
+  const collapsed = handDock.classList.toggle('collapsed');
+  button.setAttribute('aria-expanded', String(!collapsed));
+  button.title = collapsed ? '展開手牌區' : '收起手牌區';
+  button.setAttribute('aria-label', button.title);
+  button.textContent = collapsed ? '手牌>' : '<';
+});
+
 $('refreshShopBtn').addEventListener('click', () => {
   if(state.gold < 2) return;
   if(state.shop.length && state.shop.every(i => i.locked)) return message('所有商品都已鎖定，無法刷新。', true);
@@ -712,12 +757,13 @@ $('cancelBtn').addEventListener('click', () => {
   message('已取消選牌。');
 });
 
-$('toggleBuildingOutputBtn').addEventListener('click', event => {
+$('cycleBoardIndicatorBtn').addEventListener('click', event => {
   const button = event.currentTarget;
-  const isVisible = button.getAttribute('aria-pressed') !== 'true';
-  $('board').classList.toggle('hide-building-output', !isVisible);
-  button.setAttribute('aria-pressed', String(isVisible));
-  button.textContent = `產出顯示：${isVisible ? '開' : '關'}`;
+  const modes = ['off', 'output', 'population'];
+  boardIndicatorMode = modes[(modes.indexOf(boardIndicatorMode) + 1) % modes.length];
+  button.setAttribute('aria-pressed', String(boardIndicatorMode !== 'off'));
+  button.textContent = `棋盤標示：${{ off:'關', output:'產出', population:'人口' }[boardIndicatorMode]}`;
+  render();
 });
 
 $('saveBtn').addEventListener('click', saveGame);$('loadBtn').addEventListener('click', loadGame);
