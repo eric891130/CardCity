@@ -1,6 +1,7 @@
 // 棋盤查詢：相鄰、範圍、計數。只負責「問棋盤問題」，不修改任何東西。
 //   相鄰 = 周圍 8 格（含斜角）
 //   範圍 = 以自己為中心的正方形（棋盤距離 <= radius），不含自己
+//   相鄰與範圍不分城市：隔壁城市的建築也算（全城性質的計數 countMatching / uniqueBuildingTypes 仍只算同一座城市）
 import { state } from './state.js';
 import { SIZE, CARDS } from './config.js';
 
@@ -29,7 +30,7 @@ export function neighbors(cell){
     const x = cell.x + dx, y = cell.y + dy;
     if(x>=0 && x<SIZE && y>=0 && y<SIZE){
       const neighbor = state.board[y*SIZE + x];
-      if(cell.cityId == null || neighbor.cityId === cell.cityId) out.push(neighbor);
+      out.push(neighbor);
     }
   }
   return out;
@@ -39,7 +40,7 @@ export function distance(a, b){ return Math.max(Math.abs(a.x-b.x), Math.abs(a.y-
 
 // 範圍內「有建築」的格子（不含自己）
 export function buildingsWithin(cell, radius){
-  return state.board.filter(o => o.building && o !== cell && (cell.cityId == null || o.cityId === cell.cityId) && distance(cell, o) <= radius);
+  return state.board.filter(o => o.building && o !== cell && distance(cell, o) <= radius);
 }
 
 export function countBuilding(type){

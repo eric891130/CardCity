@@ -1,7 +1,7 @@
 // ===== 版本（集中管理）=====
 // VERSION      遊戲顯示版本，只需改這一處（標題、畫面左上角、頁尾都會自動更新）
 // 存檔不跨版本：存檔只有在 VERSION 與寫入時完全相同才讀得進來（見 save.js），所以不需要另外維護存檔格式版本。
-export const VERSION = '1.2.0';
+export const VERSION = '1.3.0';
 export const SAVE_KEY = 'cardCitySave';
 
 // 地圖邊長（格）。用 export let 讓其他模組讀到的永遠是目前這局的大小；只能透過 setMapSize 修改。
@@ -145,10 +145,10 @@ export const CARDS = {
 
   // ===== 生產與食物 =====
   farm: {
-    name:'農田', emoji:'🌾', type:'生產', rarity:'common',
+    name:'農田', emoji:'🌾', type:'糧食', rarity:'common',
     cost:{ gold:2, pop:1 }, upkeep:0,
     landforms:['plain','hill'], biomes:['grassland','forest','wetland'],
-    upgradesTo:['greenhouse'],
+    upgradesTo:['greenhouse','botanical_garden'],
     effects:[
       { type:'points', output:'food', amount:1 },
       { type:'adjacentLandform', landform:'water', output:'food', amount:1 },
@@ -156,7 +156,7 @@ export const CARDS = {
     ]
   },
   pasture: {
-    name:'牧場', emoji:'🐮', type:'生產', rarity:'common',
+    name:'牧場', emoji:'🐮', type:'糧食', rarity:'common',
     cost:{ gold:3, pop:1 }, upkeep:1,
     landforms:['plain'], biomes:['grassland','forest','wetland'],
     upgradesTo:['vineyard','apiary'],
@@ -172,22 +172,24 @@ export const CARDS = {
     landforms:['plain','hill','mountain'], biomes:['forest'], preserveForest:true,
     upgradesTo:['factory'],
     effects:[
-      { type:'points', output:'gold', amount:2 },
-      { type:'adjacentBiome', biome:'forest', output:'gold', amount:1 }
+      { type:'points', output:'gold', amount:1 },
+      { type:'points', output:'production', amount:1 },
+      { type:'adjacentBiome', biome:'forest', output:'production', amount:1 }
     ]
   },
   mine: {
-    name:'礦場', emoji:'⛏️', type:'工業', rarity:'common',
+    name:'礦場', emoji:'⛏️', type:'生產', rarity:'common',
     cost:{ gold:5, pop:1 }, upkeep:2,
     landforms:['hill','mountain'], biomes:['grassland','forest','snow','desert'],
-    upgradesTo:['iron_mine'],
+    upgradesTo:['iron_mine','factory','stoneworks'],
     effects:[
-      { type:'points', output:'gold', amount:3 },
-      { type:'adjacentLandform', landform:'mountain', output:'gold', amount:2 }
+      { type:'points', output:'gold', amount:1 },
+      { type:'points', output:'production', amount:2 },
+      { type:'adjacentLandform', landform:'mountain', output:'production', amount:2 }
     ]
   },
   dock: {
-    name:'碼頭', emoji:'🐟', type:'生產', rarity:'rare',
+    name:'碼頭', emoji:'🐟', type:'糧食', rarity:'rare',
     cost:{ gold:3, pop:1 }, upkeep:2,
     landforms:['water'], biomes:['water'],
     upgradesTo:['port','shipyard'],
@@ -197,7 +199,7 @@ export const CARDS = {
     ]
   },
   port: {
-    name:'港口', emoji:'⚓', type:'商業', rarity:'epic',
+    name:'港口', emoji:'⚓', type:'金幣', rarity:'epic',
     cost:{ gold:5, pop:1 }, upkeep:3,
     landforms:['water'], biomes:['water'],
     upgradesTo:[],
@@ -211,12 +213,13 @@ export const CARDS = {
   },
   // 負面鄰接（汙染）：工廠讓每座相鄰的住宅 -1 文化。
   factory: {
-    name:'工廠', emoji:'🏭', type:'工業', rarity:'epic',
+    name:'工廠', emoji:'🏭', type:'生產', rarity:'epic',
     cost:{ gold:7, pop:2 }, upkeep:5,
     landforms:['plain'], biomes:['grassland','forest','desert','snow'],
     upgradesTo:[],
     effects:[
-      { type:'points', output:'gold', amount:9 },
+      { type:'points', output:'gold', amount:4 },
+      { type:'points', output:'production', amount:5 },
       { type:'adjacentBuilding', target:'lumbermill', output:'gold', amount:1 },
       { type:'adjacentBuilding', target:'mine', output:'gold', amount:2 },
       { type:'adjacentBuilding', target:'iron_mine', output:'gold', amount:3 },
@@ -226,7 +229,7 @@ export const CARDS = {
 
   // ===== 人口與住宅 =====
   tent: {
-    name:'營地', emoji:'⛺', type:'人口', rarity:'common',
+    name:'營地', emoji:'⛺', type:'糧食', rarity:'common',
     cost:{ gold:3, pop:0 }, upkeep:0,
     landforms:['plain','hill'], biomes:['grassland','forest','desert','snow','wetland'],
     upgradesTo:['house'],
@@ -236,7 +239,7 @@ export const CARDS = {
   },
   // 負面鄰接（擁擠）：每座相鄰的住宅 -1 金幣（最多 3 座），所以住宅不要堆成一團。
   house: {
-    name:'住宅', emoji:'🏠', type:'人口', rarity:'common',
+    name:'住宅', emoji:'🏠', type:'糧食', rarity:'common',
     cost:{ gold:5, pop:0 }, upkeep:2,
     landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
     upgradesTo:['hospital','clinic','school'],
@@ -249,10 +252,10 @@ export const CARDS = {
   // ===== 環境、地標與行政 =====
   // 新增改造路線：公園 → 劇院（原本是節慶廣場 → 劇院；改成一階，避免節慶廣場之後的數值過高）。
   park: {
-    name:'公園', emoji:'🌳', type:'環境', rarity:'rare',
+    name:'公園', emoji:'🌳', type:'文化', rarity:'rare',
     cost:{ gold:3, pop:0 }, upkeep:1,
     landforms:['plain','hill'], biomes:['grassland','forest'], preserveForest:true,
-    upgradesTo:['townhall','festival','sculpture_garden','theater'],
+    upgradesTo:['townhall','festival','sculpture_garden','theater','museum'],
     effects:[
       { type:'points', output:'culturePoints', amount:1 },
       { type:'finalScore', output:'buildingScore', amount:2 },
@@ -264,7 +267,7 @@ export const CARDS = {
   // ===== 商業 =====
   // 多樣性鄰接：相鄰的建築每多一「種」不同的 +1 金幣（最多 4 種）；住宅加成降為 +1（最多 3 座）。
   market: {
-    name:'市場', emoji:'🏪', type:'商業', rarity:'rare',
+    name:'市場', emoji:'🏪', type:'金幣', rarity:'rare',
     cost:{ gold:5, pop:1 }, upkeep:0,
     landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
     upgradesTo:['business_center','mint','guild_hall'],
@@ -275,7 +278,7 @@ export const CARDS = {
     ]
   },
   well: {
-    name:'水井', emoji:'💧', type:'設施', rarity:'rare',
+    name:'水井', emoji:'💧', type:'糧食', rarity:'rare',
     cost:{ gold:5, pop:0 }, upkeep:1,
     landforms:['plain'], biomes:['grassland','forest','wetland'],
     upgradesTo:['watermill','aqueduct'],
@@ -286,7 +289,7 @@ export const CARDS = {
     ]
   },
   warehouse: {
-    name:'糧倉', emoji:'🛢️', type:'設施', rarity:'common',
+    name:'糧倉', emoji:'🛢️', type:'糧食', rarity:'common',
     cost:{ gold:5, pop:0 }, upkeep:1,
     landforms:['plain'], biomes:['grassland','forest','wetland'],
     upgradesTo:[],
@@ -299,10 +302,10 @@ export const CARDS = {
   // ===== 文化、科技與信仰 =====
   // 聚落加成：每座相鄰的圖書館 +1 科技（最多 2 座），鼓勵蓋成「圖書館區」。
   library: {
-    name:'圖書館', emoji:'📚', type:'文化', rarity:'rare',
+    name:'圖書館', emoji:'📚', type:'科技', rarity:'rare',
     cost:{ gold:6, pop:1 }, upkeep:2,
     landforms:['plain','hill','mountain'], biomes:['grassland','forest','snow','desert','wetland'],
-    upgradesTo:['academy','printing_press'],
+    upgradesTo:['academy','printing_press','school','data_center'],
     effects:[
       { type:'points', output:'techPoints', amount:2 },
       { type:'finalScore', output:'buildingScore', amount:1 },
@@ -313,7 +316,7 @@ export const CARDS = {
   },
   // 空地加成：風車需要開闊的風，每格相鄰空地 +1 金幣（最多 3 格）。
   windmill: {
-    name:'風車', emoji:'🌬️', type:'生產', rarity:'epic',
+    name:'風車', emoji:'🌬️', type:'金幣', rarity:'epic',
     cost:{ gold:6, pop:1 }, upkeep:2,
     landforms:['plain','hill'], biomes:['grassland','snow','desert','wetland'],
     upgradesTo:[],
@@ -327,7 +330,7 @@ export const CARDS = {
   },
   // 維護費從 10 降到 2，並有固定產出：以前它只有一次性獎勵，卻要每回合付 10 維護費。
   monument: {
-    name:'紀念碑', emoji:'🏛️', type:'地標', rarity:'legendary',
+    name:'紀念碑', emoji:'🏛️', type:'特殊', rarity:'legendary',
     cost:{ gold:10, pop:0 }, upkeep:2,
     landforms:['plain'], biomes:['grassland','forest','snow','desert','wetland'], preserveForest:true,
     upgradesTo:[],
@@ -377,7 +380,7 @@ export const CARDS = {
   },
   // 改造成節慶廣場時才會領到「建造時一次性獲得」；另外空地 / 多樣性鄰接讓它適合蓋在開闊、混搭的地方。
   festival: {
-    name:'節慶廣場', emoji:'🎪', type:'地標', rarity:'legendary',
+    name:'節慶廣場', emoji:'🎪', type:'特殊', rarity:'legendary',
     cost:{ gold:8, pop:0 }, upkeep:0,
     landforms:['plain'], biomes:['grassland','forest','desert','snow','wetland'], preserveForest:true,
     upgradesTo:['monument'],
@@ -392,10 +395,10 @@ export const CARDS = {
     ]
   },
   townhall: {
-    name:'市政廳', emoji:'🏛️', type:'行政', rarity:'legendary',
+    name:'市政廳', emoji:'🏛️', type:'特殊', rarity:'legendary',
     cost:{ gold:12, pop:3 }, upkeep:6,
     landforms:['plain','hill','mountain'], biomes:['grassland','forest','desert','snow','wetland'],
-    upgradesTo:[],
+    upgradesTo:['monument'],
     effects:[
       { type:'points', output:'culturePoints', amount:4 },
       { type:'points', output:'techPoints', amount:3 },
@@ -405,7 +408,7 @@ export const CARDS = {
     ]
   },
   hospital: {
-    name:'醫院', emoji:'🏥', type:'公共服務', rarity:'epic',
+    name:'醫院', emoji:'🏥', type:'金幣', rarity:'epic',
     cost:{ gold:9, pop:1 }, upkeep:3,
     landforms:['plain','hill'], biomes:['grassland','forest','desert','snow','wetland'],
     upgradesTo:[],
@@ -417,7 +420,7 @@ export const CARDS = {
     ]
   },
   watermill: {
-    name:'水力磨坊', emoji:'⚙️', type:'生產', rarity:'rare',
+    name:'水力磨坊', emoji:'⚙️', type:'糧食', rarity:'rare',
     cost:{ gold:6, pop:1 }, upkeep:2,
     landforms:['plain','hill','mountain','water'], biomes:['grassland','forest','desert','snow','wetland','water'], requiresRiver:true,
     upgradesTo:[],
@@ -435,13 +438,14 @@ export const CARDS = {
     landforms:['mountain'], biomes:['grassland','forest','snow','desert'],
     upgradesTo:[],
     effects:[
-      { type:'points', output:'gold', amount:7 },
+      { type:'points', output:'gold', amount:3 },
+      { type:'points', output:'production', amount:4 },
       { type:'adjacentBuilding', target:['mine','iron_mine'], output:'gold', amount:3 },
       { type:'adjacentAura', target:'farm', output:'food', amount:-1 }
     ]
   },
   business_center: {
-    name:'商務中心', emoji:'🏢', type:'商業', rarity:'epic',
+    name:'商務中心', emoji:'🏢', type:'金幣', rarity:'epic',
     cost:{ gold:10, pop:2 }, upkeep:4,
     landforms:['plain'], biomes:['grassland','forest','desert','snow','wetland'],
     upgradesTo:[],
@@ -455,7 +459,7 @@ export const CARDS = {
   },
   // 空地加成：溫室需要採光空間，每格相鄰空地 +1 糧食（最多 3 格）。
   greenhouse: {
-    name:'溫室', emoji:'🪴', type:'生產', rarity:'rare',
+    name:'溫室', emoji:'🪴', type:'糧食', rarity:'rare',
     cost:{ gold:6, pop:1 }, upkeep:2,
     landforms:['plain'], biomes:['grassland','wetland'],
     upgradesTo:[],
@@ -467,7 +471,7 @@ export const CARDS = {
     ]
   },
   observatory: {
-    name:'天文台', emoji:'🔭', type:'研究', rarity:'legendary',
+    name:'天文台', emoji:'🔭', type:'科技', rarity:'legendary',
     cost:{ gold:12, pop:2 }, upkeep:4,
     landforms:['mountain'], biomes:['snow','grassland','desert'],
     upgradesTo:[],
@@ -478,7 +482,7 @@ export const CARDS = {
     ]
   },
   aqueduct: {
-    name:'引水渠', emoji:'🚰', type:'公共工程', rarity:'rare',
+    name:'引水渠', emoji:'🚰', type:'糧食', rarity:'rare',
     cost:{ gold:8, pop:1 }, upkeep:3,
     landforms:['plain','hill'], biomes:['grassland','forest','wetland'], requiresRiver:true,
     upgradesTo:[],
@@ -491,10 +495,10 @@ export const CARDS = {
     ]
   },
   printing_press: {
-    name:'印刷所', emoji:'🖨️', type:'教育', rarity:'epic',
+    name:'印刷所', emoji:'🖨️', type:'科技', rarity:'epic',
     cost:{ gold:8, pop:1 }, upkeep:3,
     landforms:['plain','hill'], biomes:['grassland','forest','wetland'],
-    upgradesTo:[],
+    upgradesTo:['university'],
     effects:[
       { type:'points', output:'techPoints', amount:3 },
       { type:'points', output:'culturePoints', amount:2 },
@@ -514,7 +518,7 @@ export const CARDS = {
     ]
   },
   mint: {
-    name:'鑄幣所', emoji:'🪙', type:'商業', rarity:'rare',
+    name:'鑄幣所', emoji:'🪙', type:'金幣', rarity:'rare',
     cost:{ gold:7, pop:1 }, upkeep:2,
     landforms:['plain','hill'], biomes:['grassland','desert'],
     upgradesTo:[],
@@ -525,7 +529,7 @@ export const CARDS = {
     ]
   },
   guild_hall: {
-    name:'行會會館', emoji:'🏛️', type:'商業', rarity:'rare',
+    name:'行會會館', emoji:'🏛️', type:'金幣', rarity:'rare',
     cost:{ gold:7, pop:1 }, upkeep:2,
     landforms:['plain'], biomes:['grassland','forest','wetland'],
     upgradesTo:[],
@@ -538,7 +542,7 @@ export const CARDS = {
     ]
   },
   clinic: {
-    name:'診療所', emoji:'🩺', type:'公共服務', rarity:'rare',
+    name:'診療所', emoji:'🩺', type:'金幣', rarity:'rare',
     cost:{ gold:7, pop:1 }, upkeep:2,
     landforms:['plain','hill'], biomes:['grassland','forest','wetland'],
     upgradesTo:[],
@@ -551,7 +555,7 @@ export const CARDS = {
     ]
   },
   vineyard: {
-    name:'葡萄園', emoji:'🍇', type:'生產', rarity:'rare',
+    name:'葡萄園', emoji:'🍇', type:'糧食', rarity:'rare',
     cost:{ gold:5, pop:1 }, upkeep:1,
     landforms:['plain','hill'], biomes:['grassland','desert'],
     upgradesTo:[],
@@ -562,10 +566,10 @@ export const CARDS = {
     ]
   },
   orchard: {
-    name:'果園', emoji:'🍎', type:'生產', rarity:'common',
+    name:'果園', emoji:'🍎', type:'糧食', rarity:'common',
     cost:{ gold:4, pop:1 }, upkeep:1,
     landforms:['plain','hill'], biomes:['grassland'],
-    upgradesTo:[],
+    upgradesTo:['vineyard','apiary','botanical_garden'],
     effects:[
       { type:'points', output:'food', amount:2 },
       { type:'adjacentBiome', biome:'grassland', output:'food', amount:1 }
@@ -573,7 +577,7 @@ export const CARDS = {
   },
   // 多樣性鄰接：相鄰的作物 / 牧場種類越多，授粉越好，每種 +1 糧食（最多 3 種）。
   apiary: {
-    name:'蜂場', emoji:'🐝', type:'生產', rarity:'rare',
+    name:'蜂場', emoji:'🐝', type:'糧食', rarity:'rare',
     cost:{ gold:5, pop:1 }, upkeep:1,
     landforms:['plain','hill'], biomes:['grassland','forest'],
     upgradesTo:[],
@@ -586,7 +590,7 @@ export const CARDS = {
     ]
   },
   pottery: {
-    name:'陶坊', emoji:'🏺', type:'工藝', rarity:'common',
+    name:'陶坊', emoji:'🏺', type:'金幣', rarity:'common',
     cost:{ gold:4, pop:1 }, upkeep:1,
     landforms:['plain','hill'], biomes:['grassland','desert'],
     upgradesTo:['glassworks'],
@@ -596,7 +600,7 @@ export const CARDS = {
     ]
   },
   harbor: {
-    name:'商港', emoji:'🛳️', type:'商業', rarity:'epic',
+    name:'商港', emoji:'🛳️', type:'金幣', rarity:'epic',
     cost:{ gold:9, pop:2 }, upkeep:4,
     landforms:['water'], biomes:['water'],
     upgradesTo:[],
@@ -607,7 +611,7 @@ export const CARDS = {
     ]
   },
   barracks: {
-    name:'守備隊', emoji:'🛡️', type:'防衛', rarity:'rare',
+    name:'守備隊', emoji:'🛡️', type:'特殊', rarity:'rare',
     cost:{ gold:6, pop:1 }, upkeep:2,
     landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
     upgradesTo:[],
@@ -617,10 +621,10 @@ export const CARDS = {
     ]
   },
   bathhouse: {
-    name:'公共浴場', emoji:'🛁', type:'公共服務', rarity:'rare',
+    name:'公共浴場', emoji:'🛁', type:'文化', rarity:'rare',
     cost:{ gold:6, pop:1 }, upkeep:2,
     landforms:['plain'], biomes:['grassland','forest','wetland'],
-    upgradesTo:[],
+    upgradesTo:['clinic','hospital'],
     effects:[
       { type:'points', output:'culturePoints', amount:2 },
       { type:'points', output:'gold', amount:1 },
@@ -628,7 +632,7 @@ export const CARDS = {
     ]
   },
   university: {
-    name:'大學', emoji:'🏫', type:'教育', rarity:'legendary',
+    name:'大學', emoji:'🏫', type:'科技', rarity:'legendary',
     cost:{ gold:12, pop:2 }, upkeep:6,
     landforms:['plain','hill'], biomes:['grassland','forest','wetland'],
     upgradesTo:[],
@@ -640,7 +644,7 @@ export const CARDS = {
     ]
   },
   courthouse: {
-    name:'法院', emoji:'⚖️', type:'行政', rarity:'epic',
+    name:'法院', emoji:'⚖️', type:'金幣', rarity:'epic',
     cost:{ gold:9, pop:1 }, upkeep:3,
     landforms:['plain'], biomes:['grassland','forest','desert'],
     upgradesTo:[],
@@ -663,10 +667,10 @@ export const CARDS = {
     ]
   },
   lighthouse: {
-    name:'燈塔', emoji:'🗼', type:'設施', rarity:'epic',
+    name:'燈塔', emoji:'🗼', type:'金幣', rarity:'epic',
     cost:{ gold:8, pop:1 }, upkeep:2,
     landforms:['water'], biomes:['water'],
-    upgradesTo:[],
+    upgradesTo:['port'],
     effects:[
       { type:'points', output:'gold', amount:3 },
       { type:'finalScore', output:'buildingScore', amount:3 },
@@ -674,7 +678,7 @@ export const CARDS = {
     ]
   },
   bank: {
-    name:'銀行', emoji:'🏦', type:'商業', rarity:'legendary',
+    name:'銀行', emoji:'🏦', type:'金幣', rarity:'legendary',
     cost:{ gold:12, pop:2 }, upkeep:4,
     landforms:['plain'], biomes:['grassland','forest','desert'],
     upgradesTo:[],
@@ -685,23 +689,24 @@ export const CARDS = {
     ]
   },
   quarry: {
-    name:'採石場', emoji:'🪨', type:'工業', rarity:'common',
+    name:'採石場', emoji:'🪨', type:'生產', rarity:'common',
     cost:{ gold:4, pop:1 }, upkeep:1,
     landforms:['hill','mountain'], biomes:['grassland','forest','desert','snow'],
-    upgradesTo:['stoneworks'],
+    upgradesTo:['stoneworks','factory'],
     effects:[
-      { type:'points', output:'gold', amount:2 },
-      { type:'adjacentLandform', landform:'mountain', output:'gold', amount:1 }
+      { type:'points', output:'production', amount:2 },
+      { type:'adjacentLandform', landform:'mountain', output:'production', amount:1 }
     ]
   },
   // 負面鄰接（粉塵）：石材工坊讓每座相鄰的住宅 -1 文化。
   stoneworks: {
-    name:'石材工坊', emoji:'🧱', type:'工業', rarity:'rare',
+    name:'石材工坊', emoji:'🧱', type:'生產', rarity:'rare',
     cost:{ gold:7, pop:1 }, upkeep:2,
     landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
     upgradesTo:[],
     effects:[
-      { type:'points', output:'gold', amount:6 },
+      { type:'points', output:'gold', amount:2 },
+      { type:'points', output:'production', amount:4 },
       { type:'finalScore', output:'buildingScore', amount:2 },
       { type:'adjacentBuilding', target:['quarry','mine'], output:'gold', amount:1 },
       { type:'adjacentAura', target:'house', output:'culturePoints', amount:-1 }
@@ -709,7 +714,7 @@ export const CARDS = {
   },
   // 學校不再升級為大學：住宅 → 學校 → 大學會變成三段連續改造，依 1.2 倍規則大學的數值會高得不合理；大學改由學院改造取得。
   school: {
-    name:'學校', emoji:'🏫', type:'教育', rarity:'rare',
+    name:'學校', emoji:'🏫', type:'科技', rarity:'rare',
     cost:{ gold:7, pop:1 }, upkeep:2,
     landforms:['plain','hill'], biomes:['grassland','forest','desert','snow','wetland'],
     upgradesTo:[],
@@ -722,23 +727,24 @@ export const CARDS = {
   },
   // 工業聚落的支撐：自己產金，並讓相鄰的礦場 / 採石場 / 伐木場 / 鐵礦場多賺金幣；代價是吵到住宅，且不要蓋一堆鐵匠鋪。
   smithy: {
-    name:'鐵匠鋪', emoji:'⚒️', type:'工業', rarity:'common',
+    name:'鐵匠鋪', emoji:'⚒️', type:'生產', rarity:'common',
     cost:{ gold:4, pop:1 }, upkeep:1,
     landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
-    upgradesTo:[],
+    upgradesTo:['iron_mine','stoneworks','factory'],
     effects:[
-      { type:'points', output:'gold', amount:2 },
-      { type:'adjacentAura', target:['mine','quarry','lumbermill','iron_mine'], output:'gold', amount:2 },
+      { type:'points', output:'gold', amount:1 },
+      { type:'points', output:'production', amount:1 },
+      { type:'adjacentAura', target:['mine','quarry','lumbermill','iron_mine'], output:'production', amount:2 },
       { type:'adjacentAura', target:'house', output:'culturePoints', amount:-1 },
       { type:'adjacentSame', output:'gold', amount:-1, cap:2 }
     ]
   },
   // 商路節點：需要「路邊的空間」，並把市場與碼頭串起來；不鼓勵蓋成一排。
   caravanserai: {
-    name:'商隊驛站', emoji:'🐪', type:'商業', rarity:'rare',
+    name:'商隊驛站', emoji:'🐪', type:'金幣', rarity:'rare',
     cost:{ gold:6, pop:1 }, upkeep:1,
     landforms:['plain'], biomes:['grassland','desert','snow'],
-    upgradesTo:[],
+    upgradesTo:['business_center','mint','guild_hall'],
     effects:[
       { type:'points', output:'gold', amount:3 },
       { type:'adjacentEmpty', output:'gold', amount:1, cap:4 },
@@ -748,7 +754,7 @@ export const CARDS = {
   },
   // 陶坊的下一階：玻璃窗讓相鄰的住宅更宜居（正面光環），也賣給相鄰的市場。
   glassworks: {
-    name:'玻璃工坊', emoji:'🪟', type:'工藝', rarity:'rare',
+    name:'玻璃工坊', emoji:'🪟', type:'金幣', rarity:'rare',
     cost:{ gold:5, pop:1 }, upkeep:2,
     landforms:['plain','hill'], biomes:['grassland','desert'],
     upgradesTo:[],
@@ -762,12 +768,13 @@ export const CARDS = {
   },
   // 碼頭的另一條路：偏重造船與運輸網；與碼頭 / 港口互相加成。
   shipyard: {
-    name:'造船廠', emoji:'🛠️', type:'工業', rarity:'epic',
+    name:'造船廠', emoji:'🛠️', type:'生產', rarity:'epic',
     cost:{ gold:8, pop:2 }, upkeep:3,
     landforms:['water'], biomes:['water'],
     upgradesTo:[],
     effects:[
-      { type:'points', output:'gold', amount:8 },
+      { type:'points', output:'gold', amount:4 },
+      { type:'points', output:'production', amount:4 },
       { type:'points', output:'food', amount:2 },
       { type:'finalScore', output:'buildingScore', amount:3 },
       { type:'radiusBuilding', radius:6, target:['dock','port'], output:'gold', amount:1, cap:3 },
@@ -791,7 +798,7 @@ export const CARDS = {
   },
   // 神殿的信仰 / 文化路線：城市地標；和住宅區互相加成，改造時一次性獲得大量信仰與分數。
   cathedral: {
-    name:'大教堂', emoji:'⛪', type:'地標', rarity:'legendary',
+    name:'大教堂', emoji:'⛪', type:'信仰', rarity:'legendary',
     cost:{ gold:14, pop:3 }, upkeep:5,
     landforms:['plain','hill'], biomes:['grassland','forest','snow'],
     preserveForest:true,
@@ -825,7 +832,7 @@ export const CARDS = {
   },
   // 近代交通樞紐：把工業、港口、礦場、市場連成網；需要空間，且噪音會影響住宅。
   railway_station: {
-    name:'火車站', emoji:'🚉', type:'公共工程', rarity:'epic',
+    name:'火車站', emoji:'🚉', type:'金幣', rarity:'epic',
     cost:{ gold:12, pop:2 }, upkeep:4,
     landforms:['plain'], biomes:['grassland','desert','snow'],
     upgradesTo:[],
@@ -840,7 +847,7 @@ export const CARDS = {
   // ===== 擴充內容（第一批）=====
   // 狩獵小屋：森林邊的早期糧食／金幣來源；森林越多越好，但同類太擠會搶獵場。
   hunting_lodge: {
-    name:'狩獵小屋', emoji:'🏹', type:'生產', rarity:'common',
+    name:'狩獵小屋', emoji:'🏹', type:'糧食', rarity:'common',
     cost:{ gold:3, pop:1 }, upkeep:1,
     landforms:['plain','hill'], biomes:['forest','snow','grassland'], preserveForest:true,
     upgradesTo:[],
@@ -853,7 +860,7 @@ export const CARDS = {
   },
   // 織坊：與牧場、農田形成產業鏈（羊毛、麻布）。
   weaver: {
-    name:'織坊', emoji:'🧵', type:'工藝', rarity:'common',
+    name:'織坊', emoji:'🧵', type:'金幣', rarity:'common',
     cost:{ gold:4, pop:1 }, upkeep:1,
     landforms:['plain','hill'], biomes:['grassland','forest','desert'],
     upgradesTo:[],
@@ -865,7 +872,7 @@ export const CARDS = {
   },
   // 旅店：商旅落腳處，蓋在市場與住宅旁最賺。
   inn: {
-    name:'旅店', emoji:'🍺', type:'商業', rarity:'rare',
+    name:'旅店', emoji:'🍺', type:'金幣', rarity:'rare',
     cost:{ gold:5, pop:1 }, upkeep:1,
     landforms:['plain','hill'], biomes:['grassland','forest','desert','snow','wetland'],
     upgradesTo:[],
@@ -917,9 +924,186 @@ export const CARDS = {
     ]
   },
 
+  // ===== 擴充建築（分類沿用 糧食／生產／金幣／科技／信仰／文化／特殊 7 類）=====
+  workshop: {
+    name:'工坊', emoji:'🪚', type:'生產', rarity:'common',
+    cost:{ gold:4, pop:1 }, upkeep:1,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'production', amount:2 },
+      { type:'points', output:'gold', amount:1 },
+      { type:'adjacentBuilding', target:['lumbermill','mine','quarry','smithy'], output:'production', amount:1, cap:2 }
+    ]
+  },
+  sacred_grove: {
+    name:'聖林', emoji:'🌳', type:'信仰', rarity:'common',
+    cost:{ gold:3, pop:1 }, upkeep:1,
+    landforms:['plain','hill'], biomes:['forest','grassland'], preserveForest:true,
+    upgradesTo:['monastery','cathedral'],
+    effects:[
+      { type:'points', output:'faithPoints', amount:2 },
+      { type:'points', output:'culturePoints', amount:1 },
+      { type:'adjacentBiome', biome:'forest', output:'faithPoints', amount:1, cap:3 }
+    ]
+  },
+  art_studio: {
+    name:'畫室', emoji:'🎨', type:'文化', rarity:'common',
+    cost:{ gold:4, pop:1 }, upkeep:1,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert','snow','wetland'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'culturePoints', amount:2 },
+      { type:'points', output:'gold', amount:1 },
+      { type:'adjacentBuilding', target:['library','house'], output:'culturePoints', amount:1, cap:2 }
+    ]
+  },
+  fish_market: {
+    name:'魚市', emoji:'🐠', type:'糧食', rarity:'rare',
+    cost:{ gold:4, pop:1 }, upkeep:1,
+    landforms:['water'], biomes:['water'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'food', amount:3 },
+      { type:'points', output:'gold', amount:2 },
+      { type:'adjacentBuilding', target:['dock','port'], output:'food', amount:1, cap:3 }
+    ]
+  },
+  botanical_garden: {
+    name:'植物園', emoji:'🌺', type:'糧食', rarity:'epic',
+    cost:{ gold:8, pop:1 }, upkeep:2,
+    landforms:['plain','hill'], biomes:['grassland','forest','wetland'], preserveForest:true,
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'food', amount:3 },
+      { type:'points', output:'culturePoints', amount:3 },
+      { type:'finalScore', output:'buildingScore', amount:2 },
+      { type:'adjacentVariety', target:['farm','pasture','orchard','vineyard','apiary','greenhouse'], output:'food', amount:1, cap:3 }
+    ]
+  },
+  stock_exchange: {
+    name:'證券交易所', emoji:'📈', type:'金幣', rarity:'legendary',
+    cost:{ gold:12, pop:2 }, upkeep:4,
+    landforms:['plain'], biomes:['grassland','forest','desert'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'gold', amount:8 },
+      { type:'finalScore', output:'buildingScore', amount:3 },
+      { type:'adjacentBuilding', target:['bank','mint','market','business_center'], output:'gold', amount:2, cap:3 }
+    ]
+  },
+  water_works: {
+    name:'自來水廠', emoji:'🚰', type:'糧食', rarity:'epic',
+    cost:{ gold:8, pop:1 }, upkeep:3,
+    landforms:['plain','hill'], biomes:['grassland','forest','wetland'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'population', amount:5 },
+      { type:'points', output:'food', amount:2 },
+      { type:'points', output:'maxFood', amount:10 },
+      { type:'finalScore', output:'buildingScore', amount:2 },
+      { type:'radiusBuilding', radius:2, target:['tent','house'], output:'population', amount:1, cap:3 }
+    ]
+  },
+  chemical_plant: {
+    name:'化工廠', emoji:'🧪', type:'生產', rarity:'epic',
+    cost:{ gold:9, pop:2 }, upkeep:4,
+    landforms:['plain'], biomes:['grassland','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'production', amount:5 },
+      { type:'points', output:'gold', amount:3 },
+      { type:'finalScore', output:'buildingScore', amount:1 },
+      { type:'adjacentAura', target:'farm', output:'food', amount:-1 },
+      { type:'adjacentAura', target:'house', output:'culturePoints', amount:-1 }
+    ]
+  },
+  cold_storage: {
+    name:'冷凍倉庫', emoji:'🧊', type:'糧食', rarity:'rare',
+    cost:{ gold:7, pop:1 }, upkeep:2,
+    landforms:['plain'], biomes:['grassland','forest','desert','snow','wetland'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'food', amount:3 },
+      { type:'points', output:'maxFood', amount:25 },
+      { type:'adjacentAura', target:['farm','pasture','greenhouse'], output:'food', amount:1 }
+    ]
+  },
+  radio_station: {
+    name:'廣播電台', emoji:'📻', type:'文化', rarity:'epic',
+    cost:{ gold:9, pop:1 }, upkeep:3,
+    landforms:['plain','hill','mountain'], biomes:['grassland','forest','desert','snow','wetland'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'culturePoints', amount:5 },
+      { type:'points', output:'gold', amount:2 },
+      { type:'finalScore', output:'buildingScore', amount:2 },
+      { type:'radiusBuilding', radius:3, target:['theater','museum','sculpture_garden'], output:'culturePoints', amount:1, cap:3 }
+    ]
+  },
+  airport: {
+    name:'機場', emoji:'✈️', type:'金幣', rarity:'legendary',
+    cost:{ gold:13, pop:2 }, upkeep:5,
+    landforms:['plain'], biomes:['grassland','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'gold', amount:8 },
+      { type:'finalScore', output:'buildingScore', amount:3 },
+      { type:'adjacentEmpty', output:'gold', amount:1, cap:4 },
+      { type:'radiusBuilding', radius:5, target:['harbor','market','inn','business_center'], output:'gold', amount:1, cap:4 },
+      { type:'adjacentAura', target:'house', output:'culturePoints', amount:-1 }
+    ]
+  },
+  data_center: {
+    name:'資料中心', emoji:'🖥️', type:'科技', rarity:'legendary',
+    cost:{ gold:13, pop:2 }, upkeep:5,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'techPoints', amount:12 },
+      { type:'finalScore', output:'buildingScore', amount:4 },
+      { type:'radiusBuilding', radius:3, target:['library','university','academy'], output:'techPoints', amount:1, cap:4 }
+    ]
+  },
+  electronics_lab: {
+    name:'電子實驗室', emoji:'🔬', type:'科技', rarity:'epic',
+    cost:{ gold:9, pop:1 }, upkeep:3,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'techPoints', amount:6 },
+      { type:'points', output:'gold', amount:3 },
+      { type:'finalScore', output:'buildingScore', amount:2 },
+      { type:'adjacentBuilding', target:['university','academy'], output:'techPoints', amount:1, cap:2 }
+    ]
+  },
+  heritage_site: {
+    name:'世界遺產', emoji:'🏯', type:'特殊', rarity:'legendary',
+    cost:{ gold:12, pop:1 }, upkeep:2,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert','snow','wetland'], preserveForest:true,
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'culturePoints', amount:6 },
+      { type:'finalScore', output:'buildingScore', amount:6 },
+      { type:'radiusBuilding', radius:3, target:['monument','festival','cathedral','museum'], output:'culturePoints', amount:1, cap:3 },
+      { type:'adjacentEmpty', output:'culturePoints', amount:1, cap:3 }
+    ]
+  },
+  watchtower: {
+    name:'瞭望塔', emoji:'🗼', type:'特殊', rarity:'common',
+    cost:{ gold:3, pop:1 }, upkeep:1,
+    landforms:['plain','hill','mountain'], biomes:['grassland','forest','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'gold', amount:1 },
+      { type:'finalScore', output:'buildingScore', amount:3 },
+      { type:'adjacentBuilding', target:'barracks', output:'buildingScore', amount:1 }
+    ]
+  },
+
  //==========奇觀============//
   great_pyramid: {
-    name:'大金字塔', emoji:'🔺', type:'奇觀', rarity:'wonder',
+    name:'大金字塔', emoji:'🔺', type:'特殊', rarity:'wonder',
     cost:{ gold:220, pop:0 }, upkeep:0, buildTurns:5,
     landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'],
     upgradesTo:[],
@@ -930,7 +1114,7 @@ export const CARDS = {
     ]
   },
   great_library: {
-    name:'大圖書館', emoji:'📚', type:'奇觀', rarity:'wonder',
+    name:'大圖書館', emoji:'📚', type:'特殊', rarity:'wonder',
     cost:{ gold:280, pop:0 }, upkeep:0, buildTurns:6,
     landforms:['plain','hill'], biomes:['grassland','forest','desert','snow'], preserveForest:true,
     upgradesTo:[],
@@ -943,7 +1127,7 @@ export const CARDS = {
     ]
   },
   hanging_gardens: {
-    name:'空中花園', emoji:'🌿', type:'奇觀', rarity:'wonder',
+    name:'空中花園', emoji:'🌿', type:'特殊', rarity:'wonder',
     cost:{ gold:260, pop:0 }, upkeep:0, buildTurns:5,
     landforms:['plain','hill'], biomes:['grassland','forest','wetland'], requiresRiver:true, preserveForest:true,
     upgradesTo:[],
@@ -958,7 +1142,7 @@ export const CARDS = {
   },
   // ===== 不同時代的奇觀（古代 → 現代）=====
   great_wall: {
-    name:'萬里長城', emoji:'🧱', type:'奇觀', rarity:'wonder',
+    name:'萬里長城', emoji:'🧱', type:'特殊', rarity:'wonder',
     cost:{ gold:240, pop:0 }, upkeep:0, buildTurns:5,
     landforms:['plain','hill','mountain'], biomes:['grassland','forest','desert','snow'], preserveForest:true,
     upgradesTo:[],
@@ -971,7 +1155,7 @@ export const CARDS = {
     ]
   },
   notre_dame: {
-    name:'巴黎聖母院', emoji:'⛪', type:'奇觀', rarity:'wonder',
+    name:'巴黎聖母院', emoji:'⛪', type:'特殊', rarity:'wonder',
     cost:{ gold:300, pop:0 }, upkeep:0, buildTurns:6,
     landforms:['plain','hill'], biomes:['grassland','forest','snow'], requiresRiver:true, preserveForest:true,
     upgradesTo:[],
@@ -984,7 +1168,7 @@ export const CARDS = {
     ]
   },
   eiffel_tower: {
-    name:'艾菲爾鐵塔', emoji:'🗼', type:'奇觀', rarity:'wonder',
+    name:'艾菲爾鐵塔', emoji:'🗼', type:'特殊', rarity:'wonder',
     cost:{ gold:360, pop:0 }, upkeep:0, buildTurns:6,
     landforms:['plain'], biomes:['grassland','desert','snow'],
     upgradesTo:[],
@@ -998,7 +1182,7 @@ export const CARDS = {
     ]
   },
   space_center: {
-    name:'太空中心', emoji:'🛰️', type:'奇觀', rarity:'wonder',
+    name:'太空中心', emoji:'🛰️', type:'特殊', rarity:'wonder',
     cost:{ gold:450, pop:0 }, upkeep:0, buildTurns:7,
     landforms:['plain'], biomes:['grassland','desert','snow'],
     upgradesTo:[],
@@ -1011,7 +1195,7 @@ export const CARDS = {
     ]
   },
   town_center: {
-    name:'城鎮中心', emoji:'🏘️', type:'城市核心', rarity:'common', isTownCenter:true,
+    name:'城鎮中心', emoji:'🏘️', type:'特殊', rarity:'common', isTownCenter:true,
     cost:{ gold:18, pop:0 }, upkeep:0,
     landforms:['plain','hill'], biomes:['grassland','forest','desert','snow','wetland'], preserveForest:true,
     upgradesTo:[],
@@ -1097,7 +1281,7 @@ export const TECH_TREE = {
     unlocked: false,
     effects: [
       { type:'unlockBuilding', target:'mine', mode:'addPool' },
-      { type:'buildingBonus', target:'lumbermill', output:'gold', amount:1 },
+      { type:'buildingBonus', target:'lumbermill', output:'production', amount:1 },
 	  { type:'unlockBuilding', target:'smithy', mode:'addPool' }
     ]
   },
@@ -1142,9 +1326,10 @@ export const TECH_TREE = {
   },
   surveying: {
     name: '地籍測量', icon: '📏', cost: 26, requires: ['writing','masonry'],
-    desc: '以測量丈量田地與礦脈，讓採礦與採石更有效率，也提升公共工程的規劃品質。',
+    desc: '以測量丈量田地與礦脈，讓採礦與採石更有效率，也提升公共工程的規劃品質；解鎖工坊。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'workshop', mode:'addPool' },
       { type:'buildingBonus', target:['aqueduct','warehouse'], output:'buildingScore', amount:1 },
       { type:'buildingBonus', target:['mine','quarry'], output:'gold', amount:1 }
     ]
@@ -1313,9 +1498,10 @@ export const TECH_TREE = {
   // ---------- 第 10 層 ----------
   sanitation: {
     name: '衛生工程', icon: '🚿', cost: 68, requires: ['civil_engineering','mechanization'],
-    desc: '現代給排水與下水道讓城市擺脫疫病，浴場與引水渠能容納更多居民。',
+    desc: '現代給排水與下水道讓城市擺脫疫病，浴場與引水渠能容納更多居民；解鎖自來水廠。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'water_works', mode:'addPool' },
       { type:'buildingBonus', target:['bathhouse','aqueduct'], output:'population', amount:1 }
     ]
   },
@@ -1349,50 +1535,56 @@ export const TECH_TREE = {
   },
   chemistry: {
     name: '化學', icon: '⚗️', cost: 75, requires: ['sanitation','mechanization'],
-    desc: '染料、釉料與礦物處理的科學化，讓工藝與石材產業更有效率。',
+    desc: '染料、釉料與礦物處理的科學化，讓工藝與石材產業更有效率；解鎖化工廠。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'chemical_plant', mode:'addPool' },
       { type:'buildingBonus', target:['glassworks','stoneworks','weaver'], output:'gold', amount:1 }
     ]
   },
   refrigeration: {
     name: '冷藏技術', icon: '🧊', cost: 75, requires: ['railway','sanitation'],
-    desc: '冷鏈保存與鐵路運輸，糧倉與溫室能儲存、產出更多糧食。',
+    desc: '冷鏈保存與鐵路運輸，糧倉與溫室能儲存、產出更多糧食；解鎖冷凍倉庫。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'cold_storage', mode:'addPool' },
       { type:'buildingBonus', target:'warehouse', output:'food', amount:2 },
       { type:'buildingBonus', target:'greenhouse', output:'food', amount:1 }
     ]
   },
   broadcasting: {
     name: '無線廣播', icon: '📻', cost: 85, requires: ['electrification','chemistry'],
-    desc: '電波把音樂與新聞送進每個家庭，提升劇院、博物館與旅店的文化影響。',
+    desc: '電波把音樂與新聞送進每個家庭，提升劇院、博物館與旅店的文化影響；解鎖廣播電台。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'radio_station', mode:'addPool' },
       { type:'buildingBonus', target:['theater','museum','inn'], output:'culturePoints', amount:1 }
     ]
   },
   electronics: {
     name: '電子學', icon: '🔌', cost: 85, requires: ['electrification','chemistry'],
-    desc: '真空管與電晶體讓電路小型化，學院與大學的研究效率大增。',
+    desc: '真空管與電晶體讓電路小型化，學院與大學的研究效率大增；解鎖電子實驗室。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'electronics_lab', mode:'addPool' },
       { type:'buildingBonus', target:['academy','university'], output:'techPoints', amount:2 }
     ]
   },
   aviation: {
     name: '航空', icon: '✈️', cost: 85, requires: ['electrification','refrigeration'],
-    desc: '飛機把貨物與旅客送往世界各地，運輸樞紐的收入大幅提高。',
+    desc: '飛機把貨物與旅客送往世界各地，運輸樞紐的收入大幅提高；解鎖機場。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'airport', mode:'addPool' },
       { type:'buildingBonus', target:['railway_station','harbor','port'], output:'gold', amount:2 }
     ]
   },
   computing: {
     name: '電腦科學', icon: '💻', cost: 95, requires: ['electronics','broadcasting'],
-    desc: '程式與演算法讓資料處理自動化，圖書館、大學與印刷所成為資訊中心。',
+    desc: '程式與演算法讓資料處理自動化，圖書館、大學與印刷所成為資訊中心；解鎖資料中心。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'data_center', mode:'addPool' },
       { type:'buildingBonus', target:['library','university','printing_press'], output:'techPoints', amount:2 }
     ]
   },
@@ -1465,9 +1657,10 @@ export const CULTURE_TREE = {
 
   folklore: {
     name: '民俗傳說', icon: '📖', cost: 5, requires: ['tradition'],
-    desc: '口耳相傳的故事與節日，讓祠堂與住宅區更有人情味。',
+    desc: '口耳相傳的故事與節日，讓祠堂與住宅區更有人情味；解鎖聖林。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'sacred_grove', mode:'addPool' },
       { type:'buildingBonus', target:'shrine', output:'culturePoints', amount:1 },
       { type:'buildingBonus', target:'house', output:'culturePoints', amount:1 }
     ]
@@ -1476,9 +1669,10 @@ export const CULTURE_TREE = {
   // ---------- 第 2 層 ----------
   arts: {
     name: '藝術', icon: '🎨', cost: 12, requires: ['settle'],
-    desc: '發展表演、工藝與記錄傳統，豐富城市的文化生活。',
+    desc: '發展表演、工藝與記錄傳統，豐富城市的文化生活；解鎖畫室。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'art_studio', mode:'addPool' },
       { type:'buildingBonus', target:'library', output:'culturePoints', amount:1 },
       { type:'buildingBonus', target:'library', output:'buildingScore', amount:1 }
     ]
@@ -1536,9 +1730,10 @@ export const CULTURE_TREE = {
   // ---------- 第 4 層 ----------
   maritime_tradition: {
     name: '海洋傳統', icon: '⚓', cost: 26, requires: ['artisan_crafts'],
-    desc: '發展港灣文化，提升港口聚落的文化價值。',
+    desc: '發展港灣文化，提升港口聚落的文化價值；解鎖魚市。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'fish_market', mode:'addPool' },
       { type:'buildingBonus', target:['harbor','lighthouse'], output:'culturePoints', amount:1 }
     ]
   },
@@ -1566,9 +1761,10 @@ export const CULTURE_TREE = {
   // ---------- 第 5 層 ----------
   civic_law: {
     name: '城市法規', icon: '⚖️', cost: 33, requires: ['civic_pride'],
-    desc: '以共同法規與市民守望維護城市秩序，提升法院與守備隊的文化價值。',
+    desc: '以共同法規與市民守望維護城市秩序，提升法院與守備隊的文化價值；解鎖瞭望塔。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'watchtower', mode:'addPool' },
       { type:'buildingBonus', target:['courthouse','barracks'], output:'culturePoints', amount:1 }
     ]
   },
@@ -1602,9 +1798,10 @@ export const CULTURE_TREE = {
   },
   horticultural_festivals: {
     name: '園藝節慶', icon: '🌼', cost: 40, requires: ['viticulture','mercantile_trust'],
-    desc: '以園藝、釀酒與蜂蜜慶典凝聚居民，提升果園、葡萄園與蜂場的文化價值。',
+    desc: '以園藝、釀酒與蜂蜜慶典凝聚居民，提升果園、葡萄園與蜂場的文化價值；解鎖植物園。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'botanical_garden', mode:'addPool' },
       { type:'buildingBonus', target:['orchard','vineyard','apiary'], output:'culturePoints', amount:1 }
     ]
   },
@@ -1629,9 +1826,10 @@ export const CULTURE_TREE = {
   },
   mercantile_trust: {
     name: '商業信譽', icon: '🤝', cost: 47, requires: ['guilds','maritime_tradition'],
-    desc: '以信用與互信支持金融機構，提升銀行與鑄幣所的文化產出。',
+    desc: '以信用與互信支持金融機構，提升銀行與鑄幣所的文化產出；解鎖證券交易所。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'stock_exchange', mode:'addPool' },
       { type:'buildingBonus', target:['bank','mint'], output:'culturePoints', amount:1 }
     ]
   },
@@ -1781,9 +1979,10 @@ export const CULTURE_TREE = {
   },
   cultural_heritage: {
     name: '文化遺產', icon: '🏺', cost: 120, requires: ['tourism','urban_culture'],
-    desc: '把歷史地標與傳統妥善保存下來，紀念碑、大教堂與節慶廣場成為世代共享的資產。',
+    desc: '把歷史地標與傳統妥善保存下來，紀念碑、大教堂與節慶廣場成為世代共享的資產；解鎖世界遺產。',
     unlocked: false,
     effects: [
+      { type:'unlockBuilding', target:'heritage_site', mode:'addPool' },
       { type:'buildingBonus', target:['monument','cathedral','festival'], output:'culturePoints', amount:1 },
       { type:'buildingBonus', target:['monument','cathedral','festival'], output:'buildingScore', amount:2 }
     ]
@@ -1852,20 +2051,39 @@ export const SHOP_ITEMS = [
   { id: 'golden_age', name: '黃金盛世', emoji: '✨', cost: 30, desc: '立即獲得 30 金幣。', effect: (state) => { state.gold += 30; } }
 ];
 
-export const MISSION_POOL = [
-  {id:'farm2', title:'糧食保障', desc:'建造 2 座農田。', target:2, reward:6, building:'farm'},
-  {id:'park2', title:'綠意盎然', desc:'建造 2 座公園。', target:2, reward:6, building:'park'},
-  {id:'homes3', title:'新興社區', desc:'建造 3 座住宅。', target:3, reward:8, building:'house'},
-  {id:'market2', title:'商業聚落', desc:'建造 2 座市場。', target:2, reward:7, building:'market'},
-  {id:'factory1', title:'工業起步', desc:'建造 1 座工廠。', target:1, reward:10, building:'factory'},
-  {id:'mine2', title:'開採資源', desc:'建造 2 座礦場。', target:2, reward:9, building:'mine'},
-  {id:'variety5', title:'多元城市', desc:'建造至少 5 種不同類型的建築。', target:5, reward:10, building:'__variety__'}
-];
+// 任務庫暫時清空，等新任務設計好再加入。格式：{id, title, desc, target, reward, building}（building 可為建築 id 或 '__variety__'）
+export const MISSION_POOL = [];
+
+// 事件數值隨回合放大：每 20 回合 +25%（第 1 回合 ×1、第 100 回合 ×2、第 200 回合 ×3.25）。
+// 想調整成長速度只改這個函式；effect 執行時會依當回合算出係數，彈窗的 desc 也用同一個係數產生。
+export function eventScale(turn){
+  return 1 + Math.floor(Math.max(0, (Number(turn) || 1) - 1) / 20) * 0.25;
+}
+const scaled = (n, k) => Math.max(1, Math.round(n * k));
+function makeEvent(id, title, describe, apply){
+  return {
+    id, title, _k: 1,
+    get desc(){ return describe(n => scaled(n, this._k)); },
+    effect(s, city){ this._k = eventScale(s.turn); apply(s, city, n => scaled(n, this._k)); }
+  };
+}
+const addProduction = (city, n) => { city.production = (Number(city.production) || 0) + n; };
 
 export const EVENT_POOL = [
-  { id: 'harvest', title: '豐收祭', desc: '今年風調雨順，民心歡欣！獲得 10 金幣與 5 點存糧。', effect: (s, city) => { s.gold += 10; city.storedFood += 5; } },
-  { id: 'drought', title: '大旱災', desc: '氣候乾旱導致水源吃緊，存糧消耗 5 點。', effect: (s, city) => { city.storedFood = Math.max(0, city.storedFood - 5); } },
-  { id: 'boom', title: '貿易繁榮', desc: '商隊帶來了遠方的特產與資金，獲得 15 金幣。', effect: (s) => { s.gold += 15; } },
-  { id: 'storm', title: '暴風雨', desc: '強風吹襲城市，修繕設施花費了 8 金幣。', effect: (s) => { s.gold = Math.max(0, s.gold - 8); } }
+  makeEvent('harvest', '豐收祭', v => `今年風調雨順，民心歡欣！獲得 ${v(10)} 金幣與 ${v(5)} 點存糧。`, (s, city, v) => { s.gold += v(10); city.storedFood += v(5); }),
+  makeEvent('drought', '大旱災', v => `氣候乾旱導致水源吃緊，存糧消耗 ${v(5)} 點。`, (s, city, v) => { city.storedFood = Math.max(0, city.storedFood - v(5)); }),
+  makeEvent('boom', '貿易繁榮', v => `商隊帶來了遠方的特產與資金，獲得 ${v(15)} 金幣。`, (s, city, v) => { s.gold += v(15); }),
+  makeEvent('storm', '暴風雨', v => `強風吹襲城市，修繕設施花費了 ${v(8)} 金幣。`, (s, city, v) => { s.gold = Math.max(0, s.gold - v(8)); }),
+  makeEvent('scholars', '學者來訪', v => `遠方的學者帶來新知識，獲得 ${v(10)} 點科技點與 ${v(3)} 點文化點。`, (s, city, v) => { s.techPoints += v(10); s.culturePoints += v(3); }),
+  makeEvent('folk_festival', '民俗慶典', v => `居民自發舉辦盛大慶典，獲得 ${v(10)} 點文化點。`, (s, city, v) => { s.culturePoints += v(10); }),
+  makeEvent('pilgrims', '朝聖者', v => `虔誠的朝聖者途經此地，留下 ${v(8)} 點信仰點與 ${v(5)} 金幣的奉獻。`, (s, city, v) => { s.faith += v(8); s.gold += v(5); }),
+  makeEvent('ore_vein', '發現礦脈', v => `勘探隊發現新礦脈，獲得 ${v(12)} 金幣，並為城市帶來 ${v(3)} 點生產力。`, (s, city, v) => { s.gold += v(12); addProduction(city, v(3)); }),
+  makeEvent('artisans', '工匠湧入', v => `外地工匠前來謀生，為城市帶來 ${v(5)} 點生產力。`, (s, city, v) => { addProduction(city, v(5)); }),
+  makeEvent('immigrants', '移民潮', v => `鄰近地區的居民遷入，獲得 ${v(8)} 點存糧與 ${v(5)} 金幣。`, (s, city, v) => { city.storedFood += v(8); s.gold += v(5); }),
+  makeEvent('meteor_shower', '流星雨', v => `壯觀的流星雨激發了人們的想像，獲得 ${v(6)} 點科技點與 ${v(6)} 點文化點。`, (s, city, v) => { s.techPoints += v(6); s.culturePoints += v(6); }),
+  makeEvent('locusts', '蝗災', v => `蝗蟲啃食了田地，存糧損失 ${v(8)} 點。`, (s, city, v) => { city.storedFood = Math.max(0, city.storedFood - v(8)); }),
+  makeEvent('plague', '瘟疫', v => `疫病在城中蔓延，存糧消耗 ${v(6)} 點，並花費 ${v(5)} 金幣治療。`, (s, city, v) => { city.storedFood = Math.max(0, city.storedFood - v(6)); s.gold = Math.max(0, s.gold - v(5)); }),
+  makeEvent('bandits', '盜匪劫掠', v => `盜匪襲擊商路，損失了 ${v(12)} 金幣。`, (s, city, v) => { s.gold = Math.max(0, s.gold - v(12)); })
 ];
+
 

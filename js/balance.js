@@ -22,7 +22,7 @@ import { CARDS, OUTPUTS } from './config.js';
 export const BALANCE = {
   renovationRatio: 1.2,
   // 各種產出一點值多少「金幣當量」
-  weights: { gold: 1, food: 1, techPoints: 1.5, culturePoints: 1.5, faithPoints: 1, population: 0.5, maxFood: 0.1, buildingScore: 0.3 },
+  weights: { gold: 1, food: 1, production: 1, techPoints: 1.5, culturePoints: 1.5, faithPoints: 1, population: 0.5, maxFood: 0.1, buildingScore: 0.3 },
   // 條件效果「典型」能湊到幾個
   typical: {
     adjacentBuildingSpecific: 1.2,  // 指定某幾種建築（例如只算住宅）

@@ -253,3 +253,20 @@ kbd{display:inline-block;min-width:16px;padding:0 4px;margin-left:6px;border:1px
 .encyclopedia-categories button { padding:5px 10px; font-size:12px; }
 .encyclopedia-categories button.active { border-color:var(--gold); color:var(--gold); }
 .encyclopedia-result-info { color:var(--muted); font-size:12px; }
+
+/* 城市頁面版面：左邊只放棋盤（捲動右側時棋盤固定在視窗內），操作與資訊都在右邊 */
+.city-layout { align-items:start; }
+.city-layout .board-panel { position:sticky; top:12px; }
+.city-layout .board-wrap { max-width:calc(100vh - 56px); margin:0 auto; }
+.board-controls { display:grid; gap:10px; }
+.board-hint { margin:0; color:var(--muted); font-size:12px; line-height:1.5; }
+
+body{padding:0 92px}
+.tab-rail{position:fixed;top:50%;transform:translateY(-50%);z-index:6;display:flex;flex-direction:column;gap:8px;width:76px}
+.tab-rail-left{left:8px}.tab-rail-right{right:8px}
+.tab-rail .tab-btn{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 4px;font-size:12px;line-height:1.25;border:1px solid var(--line);border-radius:12px;text-align:center}
+.tab-rail .tab-ico{font-size:20px}
+.tab-rail .tab-btn.active{border-color:var(--gold);border-bottom:1px solid var(--gold)}
+.tab-rail .tab-btn.has-reward::after{top:5px;right:6px}
+@media (max-width:900px){body{padding:0 64px}.tab-rail{width:54px}.tab-rail .tab-btn{font-size:10px;padding:8px 2px}}
+.tab-rail{top:92px;transform:none}

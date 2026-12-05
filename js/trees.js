@@ -45,7 +45,7 @@ export function renderTree(kind, onNodeClick) {
   el.innerHTML = '';
   $(meta.pointsStatId).textContent = `${meta.icon} ${state[meta.pointsKey]} 點`;
 
-  const layout = layoutTree(tree);
+  const layout = layoutTree(tree, { vertical: true, nodeW: 152, rowGap: 14 });   // 由上而下的分層圖排版。其他排法：layoutTree(tree) 由左而右；layoutGrid(tree) 固定 5 欄網格（需自行 import）
 
   const scroller = document.createElement('div');
   scroller.className = 'tech-tree-scroller';
@@ -88,7 +88,7 @@ export function renderTree(kind, onNodeClick) {
   for(const edge of edges) {
     const unlocked = tree[edge.to].unlocked;
     const path = document.createElementNS(svgNS, 'path');
-    path.setAttribute('d', edgePath(edge.points));
+    path.setAttribute('d', edgePath(edge.points, layout.vertical));
     path.setAttribute('stroke', unlocked ? 'var(--gold, #f1c40f)' : 'var(--line, #444)');
     path.setAttribute('stroke-width', unlocked ? '2.5' : '1.5');
     path.setAttribute('fill', 'none');

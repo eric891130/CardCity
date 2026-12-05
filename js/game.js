@@ -2,6 +2,8 @@ import { state, playSound, message } from './state.js';
 import { RARITY_CONFIG , CARDS, LANDFORM_NAMES, BIOME_NAMES, TERRAIN_NAMES, SHOP_ITEMS, MISSION_POOL, cardPool, MAX_TURNS, SIZE, OUTPUTS, BASE_PER_TURN, BASE_CITY_PER_TURN, TECH_TREE , CULTURE_TREE } from './config.js';
 import { CAPITAL_ID, TOWN_CENTER_ID, townCenterRadius, createCity, cityOfCell, activeCity, capitalCity, sumCities, cityLabel, claimCityRange, nextCityId } from './cities.js';
 import { countBuilding, uniqueBuildingTypes, hasRiver } from './board.js';
+import { expireMissions } from './missions.js';
+import { religionBonuses } from './religion.js';
 import { computeCellStats, computeOnBuild, unlockedBuildingIds, activeTreeEffects } from './effects.js';
 import { checkVictories } from './victory.js';
 import { generateMap, generateMapAsync, randomSeed } from './mapgen.js';
@@ -71,7 +73,7 @@ export function createGameState({ board, mapSeed, unlockedTechs, unlockedCulture
     perTurn: {},
 	techPoints: 0, unlockedTechs,
     culturePoints: 0, unlockedCultures,
-    activeMissions: [], board, hand: [], deck: [], shop: [],
+    activeMissions: [], board, hand: [], deck: [],
     tradePrices: { foodBuy: 7, foodSell: 4, stockPrice: 12, stockHistory: [12], shares: { city: 0 }, cardRefreshCost: 5, cardOffers: [] },
     mapSeed, mapSize: SIZE,
     selected: null, log: [],
@@ -234,29 +236,9 @@ export function refreshCardShop(){
   return true;
 }
 
-// 商店只存 {id, locked}，不存函式（函式無法 JSON 存檔），顯示/購買時再從 SHOP_ITEMS 查表
-export function makeShop(){return shuffle(SHOP_ITEMS).slice(0, 3).map(item => ({ id: item.id, locked: false }));}
-// 重新整理商店：保留鎖定的商品，其餘重抽補滿 3 格（回合開始與手動刷新共用）
-export function rebuildShop(){
-  const locked = (state.shop || []).filter(i => i.locked);
-  const lockedIds = new Set(locked.map(i => i.id));
-  const fresh = makeShop().filter(i => !lockedIds.has(i.id));
-  const next = [...locked];
-  while(next.length < 3 && fresh.length) next.push(fresh.pop());
-  state.shop = next;
-}
 export function addLog(msg){state.log.unshift({turn:state.turn,msg});state.log=state.log.slice(0,12)}
 
-export function getRandomMissions(count, excludeIds = []) {
-  let available = MISSION_POOL.filter(m => !excludeIds.includes(m.id));
-  if (available.length < count) available = [...MISSION_POOL];
-  let shuffled = shuffle(available);
-  return shuffled.slice(0, count).map(m => ({ 
-    ...m, 
-    instanceId: crypto.randomUUID ? crypto.randomUUID() : String(Math.random()),
-    baseline: (state && state.board) ? (m.building === '__variety__' ? uniqueBuildingTypes() : countBuilding(m.building)) : 0
-  }));
-}
+export { getRandomMissions } from './missions.js';
 
 // ===== 重新計算整個帝國 =====
 // 每格的產出（cell.stats）由 effects.js 算出；這裡負責把它們加總到「正確的那一層」：
@@ -281,6 +263,7 @@ export function calculate(){
     }
     if(o.group === 'score') scores[id] = (state.bonusScore && state.bonusScore[id]) || 0;
   }
+  const religion = religionBonuses();   // 宗教加成（升級宗教後才有值）
   let totalUpkeep = 0; // 累計全帝國建築維護費
 
   for(const c of state.board){
@@ -305,12 +288,14 @@ export function calculate(){
 
   // 將總維護費從每回合金幣產出中扣除;每一點實際人口（所有城市加總）提供 1 點金幣收入
   if(empire.gold !== undefined){
-    empire.gold -= totalUpkeep;
+    empire.gold -= Math.floor(totalUpkeep * (1 - Math.min(0.9, religion.upkeepDiscount)));
     empire.gold += state.cities.reduce((total, city) => total + (city.currentPopulation || 0), 0);
   }
 
   for(const city of state.cities){
     const row = rows.get(city.id);
+    row.popBonus += religion.cityPop(city);
+    row.maxFoodBonus += religion.cityMaxFood(city);
     city.maxStoredFood = Math.max(10, 25 + row.maxFoodBonus);
 
     // 人口容量由建築效果與永久加成決定；糧食短缺只影響實際人口，不再永久扣減容量。
@@ -325,6 +310,8 @@ export function calculate(){
     city.reservedPop = row.reservedPop;
     city.population = Math.max(0, city.currentPopulation - row.usedPop);
     city.unassignedWorkers = city.population;
+    row.perTurn.production = (row.perTurn.production || 0) + religion.cityProduction(city);
+    row.perTurn.food = (row.perTurn.food || 0) + religion.cityFood(city);
     city.perTurn = row.perTurn;
 
     // 計算本回合預計增長的人口數（供 UI 顯示用）
@@ -344,6 +331,10 @@ export function calculate(){
   const populationKnowledge = Math.floor(sumCities('currentPopulation') / 10);
   empire.techPoints = (empire.techPoints || 0) + populationKnowledge;
   empire.culturePoints = (empire.culturePoints || 0) + populationKnowledge;
+  empire.gold = (empire.gold || 0) + religion.gold;
+  empire.techPoints = (empire.techPoints || 0) + religion.techPoints;
+  empire.culturePoints = (empire.culturePoints || 0) + religion.culturePoints;
+  empire.faithPoints = (empire.faithPoints || 0) + religion.faithPoints;
   state.perTurn = empire;
   state.scores = scores;
 }
@@ -971,6 +962,7 @@ export function endTurn(){
 
   state.turn++;
   state.selected = null;
+  for(const title of expireMissions()) addLog(`挑戰任務「${title}」已逾時，換成新任務（沒有任何懲罰）。`);
   advanceWonderConstructions();
   advanceCityProductionQueues(state.cities);
   for(const result of advanceUnitMovement(state.units, state.board)){
@@ -985,7 +977,6 @@ export function endTurn(){
     while(state.hand.length < 5) {
       state.hand.push(drawFromDeck());
     }
-    rebuildShop();
     state.tradePrices.cardRefreshCost = 5;
     state.tradePrices.cardOffers = makeCardOffers();
   }

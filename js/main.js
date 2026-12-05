@@ -1,9 +1,11 @@
 import { state, setState, soundEnabled, setSoundEnabled, playSound, message } from './state.js';
 import { HAND_LIMIT, LANDFORM_NAMES, BIOME_NAMES, CARDS, OUTPUTS, BASE_PER_TURN, TECH_TREE, CULTURE_TREE, MISSION_POOL, EVENT_POOL, cardPool, MAX_TURNS, VERSION, RARITY_CONFIG, updateDynamicTreeCosts, setMapSize, DEFAULT_MAP_SIZE} from './config.js';
-import { rand, calculate, terrainMap, terrainMapAsync, createGameState, availableCardPool, shuffle, drawFromDeck, makeShop, rebuildShop, makeCardOffers, refreshCardShop, calculateTotalScore, getScoreBreakdown, getRandomMissions, endTurn, placeCard, foundCity, demolishCell, previewPlacement, upgradeInspectedBuilding, upgradeTownCenter, queueBuildingConstruction, reorderCityProduction, queueCityUnit, moveSelectedUnitTo, changeBuildingWorkers, addLog } from './game.js';
+import { rand, calculate, terrainMap, terrainMapAsync, createGameState, availableCardPool, shuffle, drawFromDeck, makeCardOffers, refreshCardShop, calculateTotalScore, getScoreBreakdown, getRandomMissions, endTurn, placeCard, foundCity, demolishCell, previewPlacement, upgradeInspectedBuilding, upgradeTownCenter, queueBuildingConstruction, reorderCityProduction, queueCityUnit, moveSelectedUnitTo, changeBuildingWorkers, addLog } from './game.js';
 import { countBuilding, uniqueBuildingTypes } from './board.js';
-import { activeCity, getCities, pickEventCity, cityOfCell, setActiveCity } from './cities.js';
-import { panView, zoomView, renderBoard, renderHand, renderShop, renderMissions, focusProductionItem, updateAllTabNotifications, renderLog, renderBuildingInfo, renderProductionPanel, buildPlacementTip, setCellTip, moveCellTip, hideCellTip, renderEncyclopedia, resetEncyclopediaFilters, } from './render.js';
+import { claimMissionReward } from './missions.js';
+import { renderReligionTab, upgradeReligion, renameReligion, getReligion, religionName, religionLevel, equipAffix, unequipAffix } from './religion.js';
+import { activeCity, getCities, getCity, pickEventCity, cityOfCell, setActiveCity } from './cities.js';
+import { panView, zoomView, renderBoard, renderHand, renderMissions, focusProductionItem, updateAllTabNotifications, renderLog, renderBuildingInfo, renderProductionPanel, buildPlacementTip, setCellTip, moveCellTip, hideCellTip, renderEncyclopedia, resetEncyclopediaFilters, } from './render.js';
 import { TREES, renderTree, openTreeModal, closeTreeModal, unlockSelectedNode } from './trees.js';
 import { writeSave, readSave, applySave } from './save.js';
 import { initKeyboard, SHORTCUT_LIST } from './keys.js';
@@ -13,6 +15,8 @@ import { randomSeed, parseSeed } from './mapgen.js';
 import { UNIT_TYPES, setMerchantMode } from './units.js';
 import { renderVictoryTab, holdCultureFestival, victoryTitle, victoryText } from './victory.js';
 import { updateAchievements, renderAchievements } from './achievements.js';
+import { setupUpgradeMap } from './upgradeMap.js';
+import { initDevMode } from './devmode.js';
 
 const $ = id => document.getElementById(id);
 const configProblems = validateCards();
@@ -54,8 +58,9 @@ function render(){
     case 'tech':    renderTree('tech', id => openTreeModal('tech', id)); break;
     case 'culture': renderTree('culture', id => openTreeModal('culture', id)); break;
     case 'missions': renderMissions(claimMission); break;
+    case 'religion': renderReligionTab(render); break;
 	case 'trade': renderTradeTab(); break;
-	case 'encyclopedia': renderEncyclopedia(); break;
+	case 'encyclopedia': renderEncyclopedia(); setupUpgradeMap(); break;
 	case 'achievements': renderAchievements(); break;
 	case 'victory': renderVictoryTab(); break;
   }
@@ -67,7 +72,8 @@ function renderStats(){
   const tradeBtn = document.querySelector('.tab-btn[data-tab="trade"]');
   if(tradeBtn){
     const tier = tradeTier();
-    tradeBtn.textContent = tier === 0 ? '🔒 交易' : tier === 1 ? '🏪 交易' : tier === 2 ? '🏢 交易' : '📈 交易';
+    const ico = tradeBtn.querySelector('.tab-ico');
+    if(ico) ico.textContent = tier === 0 ? '🔒' : tier === 1 ? '🏪' : tier === 2 ? '🏢' : '📈';
   }
   $('turnStat').textContent = `${Math.min(state.turn, MAX_TURNS)} / ${MAX_TURNS}`;
   $('phaseStat').textContent = state.gameOver ? '遊戲結束' : '建設階段';
@@ -111,15 +117,18 @@ function renderCityTab(){
       ? '已選取單位：點擊棋盤格設定目的地；開拓者抵達未劃分的合適空地後，可在右側建立新城市。'
       : '城鎮中心等級決定城市範圍：Lv.1／2／3 分別為半徑 1／2／3 格；訓練開拓者後可派往未劃分土地建立新城市。';
   renderBoard(onBoardCellClick, onCellPointer, onCellLeave, boardIndicatorMode, onBoardCellContextMenu);
-  renderShop(onShopBuy, render);
   renderLog();
   renderBuildingInfo(onRenovationClick, onDemolishClick, isDemolishArmed(), onFoundCity, onTownCenterUpgradeClick, delta => {
     const cell = selectedBuildingCell();
     if(changeBuildingWorkers(cell, delta)) render();
   });
-  renderProductionPanel(onQueueConstruction, onReorderConstruction, onQueueSettler);
+  // 生產力與建設佇列：只有選取了城市領地內的格子才顯示（和建築資訊類似），並顯示該格所屬城市的佇列
+  const inspected = state.inspectedCell;
+  const inspectedCell = inspected && state.board.find(cell => cell.x === inspected.x && cell.y === inspected.y);
+  const productionCity = inspectedCell && cityOfCell(inspectedCell);
+  $('productionSection').hidden = !productionCity;
+  if(productionCity) renderProductionPanel(onQueueConstruction, onReorderConstruction, onQueueSettler, productionCity);
 
-  $('refreshShopBtn').disabled = state.gold < 2 || state.gameOver;
   $('endTurnBtn').disabled = state.gameOver;
   $('cancelBtn').disabled = !state.selected && !state.selectedUnitId && !state.inspectedCell;
 }
@@ -581,16 +590,6 @@ function onDemolishClick(){
   render();
 }
 
-// 購買後直接移除該項目（不補充，直到下回合）
-function onShopBuy(i, item){
-  if(state.faith < item.cost) return message('信仰點不足！', true);
-  state.faith -= item.cost;
-  item.effect(state, activeCity());
-  playSound('win');
-  state.shop.splice(i, 1);
-  render();
-  message(`成功施放奇蹟【${item.name}】！`, false, true);
-}
 
 // 網址加上 ?seed=123456 可以重現同一張地圖（只對載入頁面後的第一局有效，之後重新開始會換新地圖）
 let pendingUrlSeed = typeof location !== 'undefined' ? parseSeed(new URLSearchParams(location.search).get('seed')) : null;
@@ -642,7 +641,6 @@ function beginGame(startingBoard, mapSeed){
 
   // 任務的 baseline 取自 state.board，必須在新 state 設定完成之後才產生
   state.activeMissions = getRandomMissions(3);
-  state.shop = makeShop();
   state.tradePrices.cardOffers = makeCardOffers();
   
   for(let i=0;i<5;i++) state.hand.push(drawFromDeck());
@@ -653,31 +651,11 @@ function beginGame(startingBoard, mapSeed){
   message('歡迎遊玩 Card City ！');
 }
 
-function claimMission(instanceId) {	
-  let index = state.activeMissions.findIndex(m => m.instanceId === instanceId);
-  if(index === -1) return;
-  let m = state.activeMissions[index];
-  let currentTotal = m.building === '__variety__' ? uniqueBuildingTypes() : countBuilding(m.building);
-  let progress = Math.max(0, currentTotal - (m.baseline || 0));
-  if(progress < m.target) return message('尚未達成任務目標！', true);
-
-  state.gold += m.reward;
+function claimMission(instanceId) {
+  const result = claimMissionReward(instanceId);
+  if(!result) return message('尚未達成任務目標！', true);
   playSound('coin');
-  message(`成功領取任務獎勵：${m.title}！`, false, true);
-
-  let activeIds = state.activeMissions.map(x => x.id);
-  let newPool = MISSION_POOL.filter(item => !activeIds.includes(item.id));
-  if(newPool.length === 0) newPool = MISSION_POOL;
-  let newTemplate = rand(newPool);
-
-  // 替換新任務並重設 baseline
-  state.activeMissions[index] = {
-    ...newTemplate,
-    instanceId: crypto.randomUUID ? crypto.randomUUID() : String(Math.random()),
-    baseline: newTemplate.building === '__variety__' ? uniqueBuildingTypes() : countBuilding(newTemplate.building)
-  };
-  
-  // 👈 絕對不能少這行！領完立刻強制重新渲染畫面，按鈕才會變成 disabled 且進度歸零
+  message(`成功領取任務獎勵：${result.title}（${result.text}）！`, false, true);
   render();
 }
 
@@ -821,14 +799,6 @@ $('toggleHandBtn').addEventListener('click', event => {
   button.textContent = collapsed ? '手牌>' : '<';
 });
 
-$('refreshShopBtn').addEventListener('click', () => {
-  if(state.gold < 2) return;
-  if(state.shop.length && state.shop.every(i => i.locked)) return message('所有商品都已鎖定，無法刷新。', true);
-  state.gold -= 2;
-  rebuildShop();
-  render();
-  message('商店已重新整理（鎖定的商品會保留）。');
-});
 
 $('cancelBtn').addEventListener('click', () => {
   state.selected = null;
@@ -1036,7 +1006,7 @@ document.addEventListener('navigate-to-wonder', event => {
   closeTreeModal('culture');
   focusProductionItem(target);
   switchTab('city');
-  requestAnimationFrame(() => highlightAndScroll($('productionPanel')));
+  message('已選好奇觀：請在棋盤上點選城市領地內的空地，生產面板就會出現，再按「加入生產佇列」。');
 });
 
 document.addEventListener('click', event => {
@@ -1054,6 +1024,69 @@ document.addEventListener('click', event => {
   document.dispatchEvent(new CustomEvent('navigate-to-encyclopedia-card', {
     detail: { target: link.dataset.target }
   }));
+});
+
+// ===== 城市改名：點 ✏️ 後名稱變成輸入框，Enter / 離開輸入框確認，Esc 取消 =====
+document.addEventListener('click', e => {
+  const btn = e.target.closest?.('.city-rename-btn');
+  if(!btn) return;
+  const city = getCity(Number(btn.dataset.cityId));
+  const label = btn.parentElement.querySelector('.city-name-text');
+  if(!city || !label) return;
+  const input = document.createElement('input');
+  input.value = city.name; input.maxLength = 12;
+  input.style.cssText = 'width:9em;padding:2px 6px;font-size:13px';
+  label.replaceWith(input); btn.remove();
+  input.focus(); input.select();
+  let done = false;
+  const finish = save => {
+    if(done) return; done = true;
+    // 名稱會被放進 innerHTML，先移除 HTML 特殊字元
+    const clean = input.value.replace(/[<>&"'`]/g, '').trim().slice(0, 12);
+    if(save && clean && clean !== city.name){
+      const old = city.name;
+      city.name = clean;
+      addLog(`${old} 改名為 ${clean}。`);
+    }
+    render();
+  };
+  input.addEventListener('keydown', ev => { if(ev.key === 'Enter') finish(true); else if(ev.key === 'Escape') finish(false); ev.stopPropagation(); });
+  input.addEventListener('blur', () => finish(true));
+});
+
+// ===== 宗教：升級與改名 =====
+document.addEventListener('click', e => {
+  const up = e.target.closest?.('.religion-upgrade-btn');
+  if(up){
+    const id = up.dataset.religion;
+    if(upgradeReligion(id)){
+      playSound('upgrade');
+      message(`${religionName(id)} 升級到 Lv.${religionLevel(id)}！`, false, true);
+      addLog(`${religionName(id)} 升級到 Lv.${religionLevel(id)}。`);
+    } else message('信仰點不足，或已達目前最高等級。', true);
+    render();
+    return;
+  }
+  const af = e.target.closest?.('.religion-affix-btn');
+  if(af){
+    if(af.dataset.action === 'on' ? !equipAffix(af.dataset.affix) : !unequipAffix(af.dataset.affix)) message('信仰點不足，或裝備欄位已滿。', true);
+    else playSound('upgrade');
+    render();
+    return;
+  }
+  const rn = e.target.closest?.('.religion-rename-btn');
+  if(!rn) return;
+  const id = rn.dataset.religion;
+  const label = rn.parentElement.querySelector('.religion-name-text');
+  const input = document.createElement('input');
+  input.value = religionName(id); input.maxLength = 10;
+  input.style.cssText = 'width:8em;padding:2px 6px;font-size:13px';
+  label.replaceWith(input); rn.remove();
+  input.focus(); input.select();
+  let done = false;
+  const finish = save => { if(done) return; done = true; if(save) renameReligion(id, input.value); render(); };
+  input.addEventListener('keydown', ev => { if(ev.key === 'Enter') finish(true); else if(ev.key === 'Escape') finish(false); ev.stopPropagation(); });
+  input.addEventListener('blur', () => finish(true));
 });
 
 document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -1093,6 +1126,7 @@ initKeyboard({
   closeModal: () => { const m = MODALS.find(([b]) => isShown(b)); if(m) $(m[1]).click(); },
   toggleHelp: () => $('shortcutModalBackdrop').classList.add('show'),
   tab: switchTab,
+  toggleHand: () => $('toggleHandBtn').click(),
   pan: (dx, dy) => { if(currentTab !== 'city') return false; panView(dx, dy); return true; },
   zoom: delta => { if(currentTab !== 'city') return false; zoomView(delta); return true; },
   selectSlot: (i) => {
@@ -1103,7 +1137,6 @@ initKeyboard({
   },
   endTurn: () => pressButton('endTurnBtn', '遊戲已結束。'),
   draw: () => pressButton('drawBtn', '無法抽牌：金幣不足（需 3 ◈）、手牌已滿，或遊戲已結束。'),
-  refreshShop: () => pressButton('refreshShopBtn', '無法刷新商店：金幣不足（需 2 ◈）或遊戲已結束。'),
   demolish: () => pressBuildingButton('demolishBuildingBtn', '遊戲已結束，無法拆除。'),
   escape: () => {
     if(pendingDemolish){ clearPendingDemolish(); render(); message('已取消拆除。'); return; }
@@ -1199,6 +1232,7 @@ $('noticeModalConfirmBtn').addEventListener('click', () => $('noticeModalBackdro
 $('noticeTabTutorialBtn').addEventListener('click', () => switchNoticeTab('tutorial'));
 $('noticeTabChangelogBtn').addEventListener('click', () => switchNoticeTab('changelog'));
 
+initDevMode({ render, showGameEnd });   // 開發者模式（預設關閉；?dev=1 或 Ctrl+Shift+D 開啟）
 // 在遊戲初始化後呼叫檢查
 checkNoticeModalOnLoad();
 renderChangelog();

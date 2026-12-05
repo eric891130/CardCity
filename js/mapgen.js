@@ -278,14 +278,20 @@ const landOk = (cell, cardId) => {
     && (!card.requiresRiver || cell.riverEdges.length > 0);
 };
 export const farmFoodAt = (map, cell) => 1 + neighbors8(cell.x, cell.y).filter(i => map[i].landform === 'water').length + cell.riverEdges.length;
+// 起始位置離地圖邊緣的最小距離：城鎮中心可離農田 2 格，Lv.3 領地半徑 3 格，所以農田至少要離邊緣 5 格，
+// 城鎮中心就至少 3 格，領地不會被地圖邊界截掉。找不到符合的位置時才逐步放寬（小地圖）。
+const START_EDGE_MARGINS = [5, 4, 3, 2, 1, 0];
+const edgeDistance = c => Math.min(c.x, c.y, SIZE - 1 - c.x, SIZE - 1 - c.y);
 function placeStart(rng, map) {
   const farmCards = CARDS.farm;
+  const farmSpots = map.filter(c => !c.building && landOk(c, 'farm'));
+  const margin = START_EDGE_MARGINS.find(m => farmSpots.some(c => edgeDistance(c) >= m)) ?? 0;
   const scored = [];
   for (const c of map) {
-    if (c.building || !landOk(c, 'farm')) continue;
+    if (c.building || !landOk(c, 'farm') || edgeDistance(c) < margin) continue;
     const bonus = farmFoodAt(map, c) - 1;
     const room = neighbors8(c.x, c.y).filter(i => !map[i].building && map[i].landform !== 'water' && landOk(map[i], 'tent')).length;
-    const edgePenalty = (c.x === 0 || c.y === 0 || c.x === SIZE - 1 || c.y === SIZE - 1) ? 0.8 : 0;
+    const edgePenalty = 0;   // 邊緣位置已在上方由 margin 排除
     scored.push({ c, score: 3 * Math.min(bonus, 2) - 1.2 * Math.max(0, bonus - 2) + 0.4 * Math.min(room, 6) - edgePenalty + rng() * 1.2 });   // 偏好產出剛好 3（開局糧食淨值 +1），再高不加分
   }
   if (!scored.length) return false;
@@ -304,7 +310,7 @@ function placeStart(rng, map) {
   const centerSpot = map.filter(c => !c.building && ['plain', 'hill'].includes(c.landform) &&
       Math.max(Math.abs(c.x - farm.x), Math.abs(c.y - farm.y)) <= 2 &&
       startCells.every(start => Math.max(Math.abs(c.x - start.x), Math.abs(c.y - start.y)) <= 2))
-    .sort((a, b) => Math.max(Math.abs(a.x - farm.x), Math.abs(a.y - farm.y)) - Math.max(Math.abs(b.x - farm.x), Math.abs(b.y - farm.y)))[0];
+    .sort((a, b) => Math.max(Math.abs(a.x - farm.x), Math.abs(a.y - farm.y)) - Math.max(Math.abs(b.x - farm.x), Math.abs(b.y - farm.y)) || edgeDistance(b) - edgeDistance(a))[0];
   if (centerSpot) { centerSpot.building = 'town_center'; centerSpot.level = 1; }
   return true;
 }

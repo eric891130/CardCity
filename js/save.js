@@ -6,6 +6,7 @@
 import { state, setState } from './state.js';
 import { TECH_TREE, CULTURE_TREE, SHOP_ITEMS, SIZE, LEGACY_MAP_SIZE, setMapSize, VERSION, SAVE_KEY, CARDS, LANDFORM_NAMES, BIOME_NAMES, updateDynamicTreeCosts } from './config.js';
 import { getRandomMissions } from './game.js';
+import { findMissionTemplate } from './missions.js';
 import { seedLegacyWorkers, normalizeWorkerAssignments } from './workers.js';
 import { UNIT_TYPES } from './units.js';
 
@@ -158,6 +159,8 @@ export function applySave(data) {
   state.unlockedCultures = Object.keys(CULTURE_TREE).filter(id => CULTURE_TREE[id].unlocked);
   updateDynamicTreeCosts(TECH_TREE, state.unlockedTechs || []);
   updateDynamicTreeCosts(CULTURE_TREE, state.unlockedCultures || []);
-  if(!state.activeMissions) state.activeMissions = getRandomMissions(3);
+  // 只保留仍存在於任務庫的任務（任務庫被清空時，舊存檔的任務會一併消失）
+  state.activeMissions = Array.isArray(state.activeMissions) ? state.activeMissions.filter(m => findMissionTemplate(m.id)) : [];
+  if(!state.activeMissions.length) state.activeMissions = getRandomMissions(3);
   state.selected = null;
 }

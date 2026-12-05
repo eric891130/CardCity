@@ -18,6 +18,7 @@ export const ACHIEVEMENTS = [
 ];
 
 export function updateAchievements() {
+  if(state.devUsed) return [];   // 開發者模式動過的局不再累計成就
   if(!Array.isArray(state.unlockedAchievements)) state.unlockedAchievements = [];
   const newlyUnlocked = [];
   for(const achievement of ACHIEVEMENTS){

@@ -3,6 +3,7 @@ import { cityOfCell, activeCity, townCenterRadius } from './cities.js';
 import { SIZE, CARDS, LANDFORM_NAMES, BIOME_NAMES, SHOP_ITEMS, OUTPUTS, RARITY_CONFIG, TECH_TREE, CULTURE_TREE, cardPool} from './config.js';
 import { canPlace, canAffordAnywhere, isBuildingUnlocked, isWonderUnlocked, availableCardPool, availableWonders, wonderAlreadyStarted } from './game.js';
 import { countBuilding, uniqueBuildingTypes, hasRiver } from './board.js';
+import { missionProgress, missionTurnsLeft, rewardText } from './missions.js';
 import { describeCard, computeOnBuild } from './effects.js';
 import { hasResearchableNodes } from './trees.js';
 import { constructionProductionCost, constructionTurns } from './production.js';
@@ -425,57 +426,21 @@ export function renderHand(onCardClick, onToggleLock, onDiscard){
   if(!state.hand.length) el.innerHTML='<div style="color:var(--muted);font-size:12px">手牌已空。</div>';
 }
 
-export function renderShop(onBuyFaithClick, onToggleLock){
-  const el=$('shop');
-  if(!el) return;
-  el.innerHTML='';
-  
-  if(!state.shop) state.shop = [];
-
-  // state.shop 只存 {id, locked}；顯示與效果從 SHOP_ITEMS 查表
-  state.shop.forEach((entry, i) => {
-    const item = SHOP_ITEMS.find(s => s.id === entry.id);
-    if(!item) return;
-    let div = document.createElement('div');
-    div.className = 'shop-item' + (entry.locked ? ' locked' : '');
-    div.innerHTML = `
-      <span class="emoji">${item.emoji}</span>
-      <strong>${item.name}</strong>
-      <small>${item.desc}</small>
-      <span class="cost" style="color:var(--purple);">${item.cost} ⛪</span>
-      <div class="shop-actions">
-        <button class="buy-btn ${state.faith >= item.cost && !state.gameOver ? 'primary' : ''}" ${state.faith < item.cost || state.gameOver ? 'disabled' : ''}>祈求</button>
-        <button class="lock-btn ${entry.locked ? 'active' : ''}">${entry.locked ? '🔒' : '🔓'}</button>
-      </div>
-    `;
-    
-    // 購買（買完後不自動補充，直接移除，直到下一回合才刷新）
-    div.querySelector('.buy-btn').addEventListener('click', () => {
-      if(onBuyFaithClick) onBuyFaithClick(i, item);
-    });
-
-    // 鎖定
-    div.querySelector('.lock-btn').addEventListener('click', () => {
-      entry.locked = !entry.locked;
-      if(onToggleLock) onToggleLock();
-    });
-
-    el.appendChild(div);
-  });
-  
-  if(!state.shop.length) el.innerHTML='<div style="color:var(--muted);font-size:12px">本回合商品已售罄。下回合將自動重置！</div>';
-}
-
 export function renderMissions(onClaimClick) {
   const el = $('missionsContainer');
   if(!el) return;
   el.innerHTML = '';
-  
+  if(!state.activeMissions.length){
+    el.innerHTML = '<p class="small" style="padding:8px">目前沒有任務，新的任務即將推出。</p>';
+    return;
+  }
+
   state.activeMissions.forEach(m => {
-    let currentTotal = m.building === '__variety__' ? uniqueBuildingTypes() : countBuilding(m.building);
-    let progress = Math.max(0, currentTotal - (m.baseline || 0));
-    let finished = progress >= m.target;
-    
+    const { progress } = missionProgress(m);
+    const finished = progress >= m.target;
+    const left = missionTurnsLeft(m);
+    const tags = (m.chain ? '<span class="reward">🔗 任務鏈</span> ' : '') + (m.timeLimit ? `<span class="reward">⏳ 限時：剩餘 ${left} 回合（失敗不懲罰）</span>` : '');
+
     let div = document.createElement('div');
     div.className = 'mission';
     div.innerHTML = `
@@ -484,10 +449,11 @@ export function renderMissions(onClaimClick) {
         <span>${Math.min(progress, m.target)} / ${m.target}</span>
       </div>
       <p>${m.desc}</p>
+      ${tags ? `<p>${tags}</p>` : ''}
       <div class="progress"><i style="width:${Math.min(100, progress/m.target*100)}%"></i></div>
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
-        <div class="reward">獎勵：${m.reward} ◈</div>
-        <button class="${finished ? 'primary' : ''}" style="padding:4px 10px; font-size:11px;" ${!finished || state.gameOver ? 'disabled' : ''}>領取獎勵</button>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; gap:8px;">
+        <div class="reward">獎勵：${rewardText(m.reward, m.kind === 'build')}</div>
+        <button class="${finished ? 'primary' : ''}" style="padding:4px 10px; font-size:11px; flex:0 0 auto;" ${!finished || state.gameOver ? 'disabled' : ''}>領取獎勵</button>
       </div>
     `;
     if (finished) {
@@ -501,11 +467,7 @@ export function renderMissions(onClaimClick) {
 
 export function updateAllTabNotifications() {
   // 1. 任務系統紅點
-  let hasMissionReward = state.activeMissions.some(m => {
-    let currentTotal = m.building === '__variety__' ? uniqueBuildingTypes() : countBuilding(m.building);
-    let progress = Math.max(0, currentTotal - (m.baseline || 0));
-    return progress >= m.target;
-  });
+  let hasMissionReward = state.activeMissions.some(m => missionProgress(m).progress >= m.target);
   
   // 偵測狀態變化：從沒有變成有獎勵時播音效
   if (hasMissionReward && !prevHasMissionReward) {
@@ -558,11 +520,11 @@ export function renderLog(){
 // 從科技 / 文化 / 圖鑑連結跳到生產頁面時，預先選好該項目
 export function focusProductionItem(id){ lastProductionBuildingId = id; }
 
-export function renderProductionPanel(onQueue, onReorder, onQueueUnit){
+export function renderProductionPanel(onQueue, onReorder, onQueueUnit, cityOverride = null){
   const el = $('productionPanel');
   if(!el) return;
   const previousSelection = el.querySelector('#productionBuildingSelect')?.value || lastProductionBuildingId;
-  const city = activeCity();
+  const city = cityOverride || activeCity();
   const buildingIds = [...new Set(availableCardPool())]
     .filter(id => CARDS[id] && !CARDS[id].isTownCenter && CARDS[id].rarity !== 'wonder');
   // 奇觀：解鎖後才會出現，每局限建一座（已開工或完工的不再列出）
@@ -709,7 +671,7 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFound
   if(!state.inspectedCell) {
     const city = activeCity();
     const assigned = cityAssignedPopulation(city, state.board);
-    el.innerHTML = `<div class="city-population-summary"><b>${city.name} 人口管理</b><span>總人口 ${city.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(city, state.board)}</span></div><span style="color:var(--muted)">尚未選取格子。點擊棋盤上的格子來查看地形與建築資訊。</span>`;
+    el.innerHTML = `<div class="city-population-summary"><b><span class="city-name-text">${city.name}</span> <button class="city-rename-btn" data-city-id="${city.id}" title="幫城市改名" style="padding:0 5px;font-size:11px;border-radius:6px">✏️</button> 人口管理</b><span>總人口 ${city.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(city, state.board)}</span></div><span style="color:var(--muted)">尚未選取格子。點擊棋盤上的格子來查看地形與建築資訊。</span>`;
     return;
   }
 
@@ -739,7 +701,7 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFound
   const selectedCity = cityOfCell(c);
   if(selectedCity){
     const assigned = cityAssignedPopulation(selectedCity, state.board);
-    html += `<div class="city-population-summary"><b>${selectedCity.name} 人口管理</b><span>總人口 ${selectedCity.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(selectedCity, state.board)}</span></div>`;
+    html += `<div class="city-population-summary"><b><span class="city-name-text">${selectedCity.name}</span> <button class="city-rename-btn" data-city-id="${selectedCity.id}" title="幫城市改名" style="padding:0 5px;font-size:11px;border-radius:6px">✏️</button> 人口管理</b><span>總人口 ${selectedCity.currentPopulation}</span><span>占用人口 ${assigned}</span><span>未分配人口 ${cityUnassignedWorkers(selectedCity, state.board)}</span></div>`;
   }
 
   if(c.construction){
