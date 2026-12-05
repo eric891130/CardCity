@@ -1,12 +1,14 @@
 import { state, playSound } from './state.js';
 import { cityOfCell, activeCity, townCenterRadius } from './cities.js';
 import { SIZE, CARDS, LANDFORM_NAMES, BIOME_NAMES, SHOP_ITEMS, OUTPUTS, RARITY_CONFIG, TECH_TREE, CULTURE_TREE, cardPool} from './config.js';
-import { canPlace, canPlaceWonder, canAffordAnywhere, isBuildingUnlocked, isWonderUnlocked, availableCardPool } from './game.js';
+import { canPlace, canAffordAnywhere, isBuildingUnlocked, isWonderUnlocked, availableCardPool, availableWonders, wonderAlreadyStarted } from './game.js';
 import { countBuilding, uniqueBuildingTypes, hasRiver } from './board.js';
 import { describeCard, computeOnBuild } from './effects.js';
 import { hasResearchableNodes } from './trees.js';
 import { constructionProductionCost, constructionTurns } from './production.js';
 import { workerCapacity, assignedWorkers, populationPerWorker, cityAssignedPopulation, cityUnassignedWorkers, maxAssignableWorkers } from './workers.js';
+import { UNIT_TYPES, MERCHANT_MODES, merchantMode, isUnitUnlocked, unitUnlockText, canFoundCityWithSettler, getUnitNextStep, getUnitPath } from './units.js';
+import { ZOOM_LEVELS, availableLevels, syncViewToBoard, getViewport, setViewChangeHandler, setLevel, zoomBy, panBy, panByCells, centerOn, drawMap, cellFromPointer } from './mapview.js';
 
 const $ = id => document.getElementById(id);
 const CITY_COLORS = ['#ef4444', '#f97316', '#3b82f6', '#22c55e', '#a855f7', '#ec4899', '#111827', '#9ca3af', '#f8fafc'];
@@ -39,30 +41,49 @@ function formatStats(s, groups){
   return bits.join('　');
 }
 
-export function renderBoard(onCellClick, onCellPointer, onCellLeave, displayMode = 'output'){
+let lastBoardArgs = null;
+let boardResizeObserver = null;
+setViewChangeHandler(() => { if(lastBoardArgs) renderBoard(...lastBoardArgs); });
+
+export function renderBoard(onCellClick, onCellPointer, onCellLeave, displayMode = 'output', onCellContextMenu){
   const boardEl = document.getElementById('board');
   if (!boardEl) return;
+  lastBoardArgs = [onCellClick, onCellPointer, onCellLeave, displayMode, onCellContextMenu];
 
   const validDisplayMode = ['off', 'output', 'population'].includes(displayMode) ? displayMode : 'output';
   boardEl.classList.remove('display-mode-off', 'display-mode-output', 'display-mode-population');
   boardEl.classList.add(`display-mode-${validDisplayMode}`);
 
-  // 將 config.js 中的 SIZE 動態寫入 CSS 變數 --board-size
-  boardEl.style.setProperty('--board-size', SIZE);
+  syncViewToBoard(state.board);
+  const vp = getViewport();
+  renderViewControls(vp);
+  if(vp.detail !== 'full'){ renderCanvasBoard(boardEl, vp, lastBoardArgs); return; }
+  boardEl.classList.remove('canvas-mode');
+  boardResizeObserver?.disconnect();
+
+  // 畫面一次顯示 vp.w × vp.w 格（地圖較大時只畫視窗內的格子）
+  boardEl.style.setProperty('--board-size', vp.w);
   
   const el=$('board');el.innerHTML='';
   hideCellTip();   // 格子會整批重建，舊的預覽提示一併收起
   const selCard = state.selected ? state.hand.find(h=>h.id===state.selected) : null;
-  const cellsByPosition = new Map(state.board.map(cell => [`${cell.x},${cell.y}`, cell]));
-  state.board.forEach(c=>{
+  const cellAtXY = (x, y) => (x < 0 || y < 0 || x >= SIZE || y >= SIZE) ? undefined : state.board[y * SIZE + x];
+  const unitsByPosition = new Map();
+  for(const unit of state.units || []){
+    const position = `${unit.x},${unit.y}`;
+    if(!unitsByPosition.has(position)) unitsByPosition.set(position, []);
+    unitsByPosition.get(position).push(unit);
+  }
+  const windowCells = [];
+  for(let y = vp.y0; y < vp.y0 + vp.w; y++) for(let x = vp.x0; x < vp.x0 + vp.w; x++) windowCells.push(state.board[y * SIZE + x]);
+  windowCells.forEach(c=>{
     let b=document.createElement('button');
     const owner = cityOfCell(c);
     let valid = !!selCard && canPlace(selCard, c);
-    let validWonder = !!state.selectedWonder && canPlaceWonder(state.selectedWonder, c);
     let isInspected = state.inspectedCell && state.inspectedCell.x === c.x && state.inspectedCell.y === c.y;
     const cityColor = owner ? CITY_COLORS[(owner.id - 1) % CITY_COLORS.length] : null;
 
-    b.className=`cell landform-${c.landform} biome-${c.biome} ${owner ? `city-${owner.id}` : 'outside-city'} ${(c.building || c.construction)?'occupied':'empty'}${valid || validWonder?' selected':''}${isInspected?' inspected':''}`;
+    b.className=`cell landform-${c.landform} biome-${c.biome} ${owner ? `city-${owner.id}` : 'outside-city'} ${(c.building || c.construction)?'occupied':'empty'}${valid?' selected':''}${isInspected?' inspected':''}`;
     if(owner){
       b.classList.add('city-owned');
       b.style.setProperty('--city-color', cityColor);
@@ -71,11 +92,11 @@ export function renderBoard(onCellClick, onCellPointer, onCellLeave, displayMode
     const boundaryMarkup = owner ? [
       ['n', 0, -1], ['e', 1, 0], ['s', 0, 1], ['w', -1, 0]
     ].filter(([, dx, dy]) => {
-      const neighbor = cellsByPosition.get(`${c.x + dx},${c.y + dy}`);
+      const neighbor = cellAtXY(c.x + dx, c.y + dy);
       return (neighbor ? cityOfCell(neighbor)?.id : null) !== owner.id;
     })
       .map(([side]) => `<span class="city-boundary city-boundary-${side}" aria-hidden="true"></span>`).join('') : '';
-    if(valid || validWonder) b.setAttribute('data-ghost', valid ? CARDS[selCard.type].emoji : CARDS[state.selectedWonder].emoji);
+    if(valid) b.setAttribute('data-ghost', CARDS[selCard.type].emoji);
     
     let terrainIcon={plain:'·',hill:'⌁',water:'≈',mountain:'▲'}[c.landform] || '·';
     let biomeIcon={grassland:'🌱',forest:'🌲',desert:'🏜️',snow:'❄️',water:'🌊',wetland:'🌿'}[c.biome] || '';
@@ -98,14 +119,176 @@ export function renderBoard(onCellClick, onCellPointer, onCellLeave, displayMode
       ? `<span class="tile-population" title="工作人口 ${assignedWorkers(c)} / ${workerSlots} 人">人口 ${usedPopulation} / ${workerSlots * perWorker}</span>`
       : '';
     const tileIndicator = buildingBonus || workerPopulationMarkup ? `<span class="tile-indicator">${buildingBonus}${workerPopulationMarkup}</span>` : '';
-    b.innerHTML=`${riverMarkup}${boundaryMarkup}<span class="terrain" title="${LANDFORM_NAMES[c.landform]}">${terrainIcon}</span><span class="biome" title="${BIOME_NAMES[c.biome]}">${biomeIcon}</span>${c.building?`${buildingIcons}<span class="bname"${isTownCenter ? ` style="color:${cityColor}"` : ''}>${buildingName}</span>${tileIndicator}`:siteMarkup}`;
+    const unitMarkers = (unitsByPosition.get(`${c.x},${c.y}`) || []).map(unit => {
+		const type = UNIT_TYPES[unit.type];
+		if(!type) return '';
+
+	const selected = state.selectedUnitId === unit.id;
+	const nextStep = getUnitNextStep(unit, state.board);
+
+	const orderTitle = nextStep ? ` · 下一步 (${nextStep.x}, ${nextStep.y})`: '';
+  
+	return `<span class="unit-marker${selected ? ' selected' : ''}"
+		data-unit-id="${unit.id}"
+		style="--unit-color:${type.color}"
+		title="${type.name} · 移動力 ${unit.movesLeft}/${type.movement}${orderTitle}"
+		aria-label="${type.name}">
+	</span>`;
+	}).join('');
+    
+	const unitMarkup = unitMarkers ? `<span class="unit-markers">${unitMarkers}</span>` : '';
+    b.innerHTML=`${riverMarkup}${boundaryMarkup}<span class="terrain" title="${LANDFORM_NAMES[c.landform]}">${terrainIcon}</span><span class="biome" title="${BIOME_NAMES[c.biome]}">${biomeIcon}</span>${c.building?`${buildingIcons}<span class="bname"${isTownCenter ? ` style="color:${cityColor}"` : ''}>${buildingName}</span>${tileIndicator}`:siteMarkup}${unitMarkup}`;
 	
-    b.addEventListener('click',()=>{ if(onCellClick) onCellClick(c); });
+    b.addEventListener('click',event=>{ if(onCellClick) onCellClick(c, event); });
+    b.addEventListener('contextmenu',event=>{ if(onCellContextMenu) onCellContextMenu(c, event); else event.preventDefault(); });
     b.addEventListener('mouseenter',(ev)=>{ if(onCellPointer) onCellPointer(c, ev); });
     b.addEventListener('mousemove',(ev)=>{ if(onCellPointer) onCellPointer(c, ev); });
     b.addEventListener('mouseleave',()=>{ if(onCellLeave) onCellLeave(c); });
     el.appendChild(b);
   });
+  renderUnitRoutes(el, vp);
+}
+
+// ===== 遠景：用 Canvas 畫（只畫地塊顏色與河流等少量資訊），格子數多也不會卡 =====
+function renderCanvasBoard(boardEl, vp, args){
+  const [onCellClick, onCellPointer, onCellLeave, , onCellContextMenu] = args;
+  hideCellTip();
+  boardEl.classList.add('canvas-mode');
+  boardEl.style.removeProperty('--board-size');
+  boardEl.innerHTML = '';
+  const canvas = document.createElement('canvas');
+  canvas.className = 'board-canvas';
+  boardEl.appendChild(canvas);
+
+  const selCard = state.selected ? state.hand.find(h=>h.id===state.selected) : null;
+  const colorOf = c => { const o = cityOfCell(c); return o ? CITY_COLORS[(o.id - 1) % CITY_COLORS.length] : null; };
+  const data = {
+    board: state.board,
+    cityColorOf: colorOf,
+    emojiOf: c => CARDS[c.building]?.emoji || '',
+    isTownCenter: c => !!(c.building && CARDS[c.building]?.isTownCenter),
+    units: state.units || [],
+    unitColor: u => UNIT_TYPES[u.type]?.color || '#fff',
+    selectedUnitId: state.selectedUnitId,
+    inspected: state.inspectedCell,
+    valid: selCard ? (c => canPlace(selCard, c)) : null
+  };
+  const redraw = () => drawMap(canvas, getViewport(), data);
+  redraw();
+  boardResizeObserver?.disconnect();
+  boardResizeObserver = new ResizeObserver(redraw);
+  boardResizeObserver.observe(boardEl);
+  renderUnitRoutes(boardEl, vp);
+
+  // 滑鼠：拖曳平移、點擊 / 右鍵與詳細檔位一樣
+  const cellOf = ev => { const p = cellFromPointer(canvas, ev, getViewport()); return p ? state.board[p.y * SIZE + p.x] : null; };
+  let drag = null;
+  canvas.addEventListener('pointerdown', ev => {
+    if(ev.button !== 0) return;
+    drag = { x: ev.clientX, y: ev.clientY, moved: false };
+    canvas.setPointerCapture(ev.pointerId);
+  });
+  canvas.addEventListener('pointermove', ev => {
+    if(drag){
+      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+      if(!drag.moved && Math.hypot(dx, dy) < 6) return;
+      drag.moved = true;
+      hideCellTip();
+      const cellPx = canvas.clientWidth / getViewport().w;
+      const cdx = Math.trunc(dx / cellPx), cdy = Math.trunc(dy / cellPx);
+      if(cdx || cdy){
+        panByCells(-cdx, -cdy);
+        drag.x += cdx * cellPx; drag.y += cdy * cellPx;
+        redraw();
+        updateViewLabel();
+        refreshRoutes(boardEl);
+      }
+      return;
+    }
+    const c = cellOf(ev);
+    if(c && onCellPointer) onCellPointer(c, ev); else hideCellTip();
+  });
+  canvas.addEventListener('pointerup', () => { setTimeout(() => { drag = null; }, 0); });
+  canvas.addEventListener('pointerleave', () => { if(!drag && onCellLeave) onCellLeave(); });
+  canvas.addEventListener('click', ev => {
+    if(drag && drag.moved) return;
+    const c = cellOf(ev); if(!c) return;
+    // 遠景沒有單位按鈕：點到有單位的格子視為點單位（和詳細檔位點單位標記相同）
+    let event = ev;
+    if(vp.detail !== 'colors'){
+      const unit = (state.units || []).find(u => u.x === c.x && u.y === c.y);
+      if(unit) event = { target: { closest: sel => sel === '.unit-marker' ? { dataset: { unitId: unit.id } } : null } };
+    }
+    if(onCellClick) onCellClick(c, event);
+  });
+  canvas.addEventListener('contextmenu', ev => {
+    const c = cellOf(ev);
+    if(!c) return ev.preventDefault();
+    if(onCellContextMenu) onCellContextMenu(c, ev); else ev.preventDefault();
+  });
+}
+function refreshRoutes(boardEl){
+  boardEl.querySelector('.unit-routes')?.remove();
+  renderUnitRoutes(boardEl, getViewport());
+}
+
+// ===== 檢視控制列：縮放檔位、平移、回首都 =====
+function updateViewLabel(){
+  const label = document.getElementById('viewRange');
+  if(!label) return;
+  const vp = getViewport();
+  label.textContent = `${vp.x0}–${vp.x0 + vp.w - 1}, ${vp.y0}–${vp.y0 + vp.w - 1}`;
+}
+function renderViewControls(vp){
+  const box = document.getElementById('viewControls');
+  if(!box) return;
+  const levels = availableLevels();
+  if(levels.length < 2){ box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  if(box.dataset.built !== `${SIZE}|${vp.level}`){
+    box.dataset.built = `${SIZE}|${vp.level}`;
+    box.innerHTML = levels.map((z, i) => `<button type="button" class="subtle view-level${i === vp.level ? ' active' : ''}" data-level="${i}" title="一次顯示 ${z.size}×${z.size} 格">${z.label}</button>`).join('') +
+      `<span class="view-pan"><button type="button" class="subtle" data-pan="-1,0" title="向左 (←)">◀</button><button type="button" class="subtle" data-pan="0,-1" title="向上 (↑)">▲</button><button type="button" class="subtle" data-pan="0,1" title="向下 (↓)">▼</button><button type="button" class="subtle" data-pan="1,0" title="向右 (→)">▶</button><button type="button" class="subtle" data-home title="回到首都">⌂</button></span><span class="view-range" title="目前顯示的座標範圍">(<span id="viewRange"></span>)</span>`;
+    box.onclick = ev => {
+      const btn = ev.target.closest('button'); if(!btn) return;
+      if(btn.dataset.level !== undefined) setLevel(Number(btn.dataset.level));
+      else if(btn.dataset.pan){ const [dx, dy] = btn.dataset.pan.split(',').map(Number); panBy(dx * 0.5, dy * 0.5); }
+      else if('home' in btn.dataset){ const c = state.board.find(x => x.building === 'town_center'); if(c) centerOn(c.x, c.y); }
+    };
+  }
+  updateViewLabel();
+}
+// 鍵盤平移 / 縮放（由 main.js 的快速鍵呼叫）
+export function panView(dx, dy){ panBy(dx * 0.25, dy * 0.25); }
+export function zoomView(delta){ zoomBy(delta); }
+
+// 單位移動路線：從單位位置一路畫箭頭延伸到目的地（viewBox 以格子為單位，棋盤為正方形）
+function renderUnitRoutes(el, vp){
+  const NS = 'http://www.w3.org/2000/svg';
+  const routes = [];
+  for(const unit of state.units || []){
+    const path = getUnitPath(unit, state.board);
+    if(!path || !path.length) continue;
+    // 單位標記在格子約 43% 高度處，終點箭頭收在目的地格中央
+    const pts = [[unit.x + .5, unit.y + .43], ...path.map(p => [p.x + .5, p.y + .5])];
+    const selected = state.selectedUnitId === unit.id;
+    routes.push({ pts, selected, color: UNIT_TYPES[unit.type]?.color || '#fff' });
+  }
+  if(!routes.length) return;
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'unit-routes');
+  svg.setAttribute('viewBox', `${vp.x0} ${vp.y0} ${vp.w} ${vp.w}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = `<defs><marker id="routeHead" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth=".38" markerHeight=".38" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#fff" stroke="#17231b" stroke-width="1.2" stroke-linejoin="round"/></marker></defs>`;
+  for(const r of routes.sort((a, b) => a.selected - b.selected)){
+    const line = document.createElementNS(NS, 'polyline');
+    line.setAttribute('points', r.pts.map(p => p.join(',')).join(' '));
+    line.setAttribute('class', 'unit-route' + (r.selected ? ' selected' : ''));
+    line.setAttribute('marker-end', 'url(#routeHead)');
+    svg.appendChild(line);
+  }
+  el.appendChild(svg);
 }
 
 // ===== 放置預覽提示框 =====
@@ -372,48 +555,95 @@ export function renderLog(){
   });
 }
 
-export function renderProductionPanel(onQueue, onReorder){
+// 從科技 / 文化 / 圖鑑連結跳到生產頁面時，預先選好該項目
+export function focusProductionItem(id){ lastProductionBuildingId = id; }
+
+export function renderProductionPanel(onQueue, onReorder, onQueueUnit){
   const el = $('productionPanel');
   if(!el) return;
   const previousSelection = el.querySelector('#productionBuildingSelect')?.value || lastProductionBuildingId;
   const city = activeCity();
   const buildingIds = [...new Set(availableCardPool())]
     .filter(id => CARDS[id] && !CARDS[id].isTownCenter && CARDS[id].rarity !== 'wonder');
+  // 奇觀：解鎖後才會出現，每局限建一座（已開工或完工的不再列出）
+  const wonderIds = availableWonders().filter(id => CARDS[id] && !wonderAlreadyStarted(id));
+  const unitIds = Object.keys(UNIT_TYPES).filter(id => isUnitUnlocked(id));   // 單位和建築一樣，解鎖後才會出現在列表
   const inspected = state.inspectedCell;
   const target = inspected && state.board.find(cell => cell.x === inspected.x && cell.y === inspected.y);
   const targetCity = target && cityOfCell(target);
   const targetReady = !!target && !target.building && !target.construction && targetCity?.id === city.id;
-  const options = buildingIds.map(id => {
-    const card = CARDS[id], productionCost = constructionProductionCost(id);
-    const turns = constructionTurns(city, id);
-    return `<option value="${id}">${card.emoji} ${card.name} · ${productionCost} ⚙️ / ${card.cost.gold} ◈${card.cost.pop > 0 ? ` / 每工人 ${card.cost.pop} 人口` : ''} / ${turns} 回合</option>`;
+  const buildingOptions = buildingIds.map(id => {
+  const card = CARDS[id], productionCost = constructionProductionCost(id);
+  const turns = constructionTurns(city, id);
+    return `<option value="${id}">${card.emoji} ${card.name} · ${productionCost} ⚙️ / ${turns} 回合</option>`;
   }).join('');
-  const queue = city.constructionQueue || [];
-  const queueMarkup = queue.length ? queue.map((project, index) => {
-    const card = CARDS[project.buildingId];
+  const wonderOptions = wonderIds.map(id => {
+    const card = CARDS[id];
+    return `<option value="${id}">${card.emoji} ${card.name} · ${constructionProductionCost(id)} ⚙️ / ${constructionTurns(city, id)} 回合</option>`;
+  }).join('');
+
+  const unitOptions = unitIds.map(id => {
+    const unit = UNIT_TYPES[id];
+    return `<option value="unit:${id}">${unit.emoji} ${unit.name} · ${unit.productionCost} ⚙️ / ${unit.productionCost} 回合</option>`;
+  }).join('');
+
+  const options = `
+  ${buildingOptions ? `<optgroup label="建築">${buildingOptions}</optgroup>` : ''}
+  ${wonderOptions ? `<optgroup label="奇觀">${wonderOptions}</optgroup>` : ''}
+  ${unitOptions ? `<optgroup label="單位">${unitOptions}</optgroup>` : ''}
+  `;
+  const selectableIds = [...buildingIds, ...wonderIds, ...unitIds.map(id => `unit:${id}`)];
+  
+  const buildingProjects = city.constructionQueue || [];
+  const unitProjects = city.unitQueue || [];
+  const projectsById = new Map([...buildingProjects, ...unitProjects].map(project => [project.id, project]));
+  const queueOrder = [...(city.productionOrder || []), ...[...buildingProjects, ...unitProjects].map(project => project.id).filter(id => !(city.productionOrder || []).includes(id))];
+  const queueMarkup = queueOrder.length ? queueOrder.map((id, index) => {
+    const project = projectsById.get(id);
+    if(!project) return '';
+    const isUnit = !!project.unitType;
+    const card = isUnit ? null : CARDS[project.buildingId];
+    const unitType = isUnit ? UNIT_TYPES[project.unitType] : null;
     const productionSpent = Number(project.productionSpent) || 0;
     const progress = project.productionCost ? Math.min(100, Math.round(productionSpent / project.productionCost * 100)) : 0;
     const remaining = project.turnsRemaining;
     const waiting = index === 0 && productionSpent >= project.productionCost;
-    return `<article class="production-queue-item" draggable="true" data-project-id="${project.id}" title="拖曳以調整施工順序">
-      <div class="production-queue-heading"><strong><span class="production-drag-handle" aria-hidden="true">⠿</span>${index + 1}. ${card?.emoji || '🏗️'} ${card?.name || project.buildingId}</strong><span>${waiting ? '待施工處理' : index === 0 ? `施工中 · 約 ${remaining} 回合` : `排隊中 · 約 ${remaining} 回合後完成`}</span></div>
+    return `<article class="production-queue-item" draggable="true" data-project-id="${project.id}" title="拖曳以調整生產順序">
+      <div class="production-queue-heading"><strong><span class="production-drag-handle" aria-hidden="true">⠿</span>${index + 1}. ${isUnit ? unitType?.emoji || '●' : card?.emoji || '🏗️'} ${isUnit ? unitType?.name || project.unitType : card?.name || project.buildingId}</strong><span>${waiting ? '待完成處理' : index === 0 ? `${isUnit ? '訓練中' : '施工中'} · 約 ${remaining} 回合` : `排隊中 · 約 ${remaining} 回合後完成`}</span></div>
       <div class="production-progress"><i style="width:${progress}%"></i></div>
-      <small>位置 (${project.x}, ${project.y}) · 生產力 ${productionSpent} / ${project.productionCost} ⚙️ · 金幣 ${project.goldCost} ◈</small>
+      <small>${isUnit ? '部署至城鎮中心' : `位置 (${project.x}, ${project.y})`} · 生產力 ${productionSpent} / ${project.productionCost} ⚙️</small>
     </article>`;
-  }).join('') : '<div class="production-empty">目前沒有建設項目。</div>';
+  }).join('') : '<div class="production-empty">目前沒有生產項目。</div>';
 
   el.innerHTML = `<div class="production-summary"><strong>${city.name} 生產力</strong><span>${city.production || 0} ⚙️</span><small>每回合 +${city.perTurn?.production || 0} ⚙️</small></div>
-    <div class="production-builder"><label for="productionBuildingSelect">選擇建築</label><select id="productionBuildingSelect" ${buildingIds.length ? '' : 'disabled'}>${options || '<option value="">沒有可用建築</option>'}</select>
+    <div class="production-builder"><label for="productionBuildingSelect">選擇生產項目</label><select id="productionBuildingSelect" ${selectableIds.length ? '' : 'disabled'}>${options.trim() ? options : '<option value="">沒有可用項目</option>'}</select>
+    <small class="production-item-desc" id="productionItemDesc"></small>
     <small>${targetReady ? `指定位置：(${target.x}, ${target.y}) · ${city.name}` : '請先選擇本城市領地內的空格作為施工位置。'}</small>
-    <button id="queueBuildingBtn" class="primary" ${targetReady && buildingIds.length ? '' : 'disabled'}>加入建設佇列</button></div>
+    <button id="queueBuildingBtn" class="primary" ${state.gameOver || !selectableIds.length ? 'disabled' : ''}>加入生產佇列</button><small>建築、奇觀與單位共用佇列，只消耗生產力（不需金幣），可拖曳項目調整順序。</small></div>
     <div class="production-queue">${queueMarkup}</div>`;
   const buildingSelect = el.querySelector('#productionBuildingSelect');
-  if(buildingIds.includes(previousSelection)) buildingSelect.value = previousSelection;
+  if(selectableIds.includes(previousSelection)) buildingSelect.value = previousSelection;
   lastProductionBuildingId = buildingSelect.value || null;
-  buildingSelect.addEventListener('change', () => { lastProductionBuildingId = buildingSelect.value || null; });
+  const showItemDesc = () => {
+    const id = buildingSelect.value, card = CARDS[id];
+    const desc = el.querySelector('#productionItemDesc');
+    if(desc) desc.innerHTML = card ? describeCard(card) : '';
+  };
+  showItemDesc();
+  buildingSelect.addEventListener('change', () => { lastProductionBuildingId = buildingSelect.value || null; showItemDesc(); });
   el.querySelector('#queueBuildingBtn')?.addEventListener('click', () => {
-    if(onQueue && targetReady) onQueue(el.querySelector('#productionBuildingSelect')?.value, target);
-  });
+  const selectedId = buildingSelect.value;
+
+  if(selectedId.startsWith('unit:')){
+    onQueueUnit?.(selectedId.slice(5));
+    return;
+  }
+
+  if(onQueue && targetReady){
+    onQueue(selectedId, target);
+  }
+});
+  el.querySelector('#queueSettlerBtn')?.addEventListener('click', () => onQueueUnit?.('settler'));
   let draggedProjectId = null;
   const queueItems = [...el.querySelectorAll('.production-queue-item')];
   queueItems.forEach(item => {
@@ -445,9 +675,36 @@ export function renderProductionPanel(onQueue, onReorder){
   });
 }
 
+// 商人的模式切換與說明（按鈕由 main.js 以事件代理處理：data-merchant-mode）
+function merchantPanel(unit, type){
+  const mode = merchantMode(unit), cargo = Number(unit.cargo) || 0;
+  const cityName = id => (state.cities || []).find(city => city.id === id)?.name || '—';
+  const buttons = Object.entries(MERCHANT_MODES).map(([id, label]) =>
+    `<button type="button" class="subtle merchant-mode${id === mode ? ' active' : ''}" data-merchant-mode="${id}" ${cargo > 0 && id !== mode ? 'disabled' : ''}>${label}</button>`).join('');
+  const hint = mode === 'food'
+    ? `從城鎮中心出發時，自動裝載該城的多餘糧食（存糧 − 目前人口，最多 ${type.trade.capacity}）；抵達另一座城市的城鎮中心時卸下，倉儲放不下的留在身上。<br>載運：<b>${cargo} / ${type.trade.capacity}</b>${cargo > 0 ? `（來自 ${cityName(unit.cargoFrom)}；送達前不能切換模式）` : ''}`
+    : `在不同城市的城鎮中心之間往返：每抵達一座不是上一站的城市，獲得 ${type.trade.base} + ${type.trade.perCell} × 兩城距離 ◈。上一站：${cityName(unit.tradeFrom ?? unit.cityId)}`;
+  return `<div class="merchant-modes">${buttons}</div><small>${hint}</small>`;
+}
+
 export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFoundCity, onUpgradeTownCenter, onWorkersChange) {
   let el = $('buildingInfoContent');
   if(!el) return;
+
+  const selectedUnit = (state.units || []).find(unit => unit.id === state.selectedUnitId);
+  if(selectedUnit){
+    const type = UNIT_TYPES[selectedUnit.type];
+    const cell = state.board.find(item => item.x === selectedUnit.x && item.y === selectedUnit.y);
+    const destination = selectedUnit.destination;
+    const canFound = canFoundCityWithSettler(selectedUnit.id, cell);
+	
+    el.innerHTML = `<div class="unit-info"><b>${type?.emoji || '●'} ${type?.name || selectedUnit.type}</b><span>位置 (${selectedUnit.x}, ${selectedUnit.y})</span><span>移動力 ${selectedUnit.movesLeft} / ${type?.movement || 0}</span>
+	<span>${destination ? `前往 (${destination.x}, ${destination.y})` : '沒有移動指令'}</span>${selectedUnit.type === 'settler' ? 
+	`<button id="foundCityBtn" class="primary" ${canFound ? '' : 'disabled'}>🏘️ 在此建立新城市</button><small>${canFound ? '開拓者已抵達可建立城市的位置。' : '移動至城市範圍外、可放置城鎮中心的空地後即可建立城市。'}</small>` : ''}${type?.trade ? merchantPanel(selectedUnit, type) : ''}</div>`;
+	
+    el.querySelector('#foundCityBtn')?.addEventListener('click', () => onFoundCity?.());
+    return;
+  }
 
   if(!state.inspectedCell) {
     const city = activeCity();
@@ -504,12 +761,8 @@ export function renderBuildingInfo(onUpgrade, onDemolish, demolishArmed, onFound
   }
 
   if(!c.building && !cityOfCell(c)){
-    const center = CARDS.town_center;
-    const validLand = (!center.landforms || center.landforms.includes(c.landform)) && (!center.biomes || center.biomes.includes(c.biome));
-    const canFound = validLand && state.gold >= center.cost.gold && !state.gameOver;
-    html += `<hr style="border:none; border-top:1px solid var(--line); margin:10px 0;"><p style="font-size:11px; color:var(--muted);">此地尚未劃入城市。建造 Lv.1 城鎮中心可成立新城市，並取得周圍 ${townCenterRadius(1)} 格內的未劃分土地。</p><button id="foundCityBtn" class="primary" style="width:100%;" ${canFound ? '' : 'disabled'}>🏘️ 建造城鎮中心 · ${center.cost.gold} ◈</button>`;
+    html += `<hr style="border:none; border-top:1px solid var(--line); margin:10px 0;"><p style="font-size:11px; color:var(--muted);">此地尚未劃入城市。需訓練並移動開拓者至此，抵達後才能建立新城市。</p>`;
     el.innerHTML = html;
-    el.querySelector('#foundCityBtn')?.addEventListener('click', () => { if(onFoundCity) onFoundCity(); });
     return;
   }
 
@@ -698,14 +951,18 @@ function getCardUpgradeSources(targetId) {
   return sources;
 }
 
-export function renderEncyclopedia() {
-  const el = $('encyclopediaContainer');
-  if(!el) return;
-  const countEl = $('encyclopediaBuildingCount');
-  if(countEl) countEl.textContent = `目前全遊戲內的建築：${Object.keys(CARDS).length} 種`;
+const encyclopediaState = { query: '', category: 'all', ready: false };
+const ENCYCLOPEDIA_CATEGORIES = [['all', '全部'], ['building', '建築'], ['wonder', '奇觀'], ['unit', '單位']];
+const htmlToText = html => String(html || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
-  let html = '<div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap:12px;">';
-  
+// 從其他頁面連結跳進圖鑑時，先清掉搜尋與分類，確保目標一定看得到
+export function resetEncyclopediaFilters(){
+  encyclopediaState.query = ''; encyclopediaState.category = 'all';
+  const input = $('encyclopediaSearch'); if(input) input.value = '';
+  renderEncyclopediaGrid();
+}
+
+function buildingEntries(entries){
   for(const cardId in CARDS) {
     const card = CARDS[cardId];
     let rarityKey = card.rarity || 'common';
@@ -741,7 +998,7 @@ export function renderEncyclopedia() {
     if(card.requiresRiver) biomeText += '；需鄰接河流';
 
     // 加上 id="encyclopedia-card-${cardId}" 以便後續點擊跳轉定位
-    html += `
+    const html = `
       <div id="encyclopedia-card-${cardId}" class="encyclopedia-card" style="background:#101820; border:1px solid var(--line); border-radius:8px; padding:12px; border-left: 4px solid ${rarityInfo.color}; display:flex; flex-direction:column; gap:6px;">
         <div style="display:flex; align-items:center; justify-content:space-between;">
           <div style="display:flex; align-items:center; gap:8px;">
@@ -764,28 +1021,67 @@ export function renderEncyclopedia() {
         </div>
       </div>
     `;
-  }
-  html += '</div>';
-  el.innerHTML = html;
+    entries.push({ id: cardId, category: card.rarity === 'wonder' ? 'wonder' : 'building', html, search: [card.name, card.emoji, card.type, rarityInfo.name, card.rarity === 'wonder' ? '奇觀' : '建築', htmlToText(describeCard(card)), htmlToText(unlockText), landformText, biomeText].join(' ').toLowerCase() });
 
-  // 4. 綁定圖鑑中所有「升級自 / 升級至」卡片名稱的點擊跳轉事件
+  }
+}
+
+// 單位條目
+function unitEntries(entries){
+  const waterNode = (() => {
+    for(const [kind, tree] of [['tech', TECH_TREE], ['culture', CULTURE_TREE]]) for(const id in tree)
+      if((tree[id].effects || []).some(effect => effect.type === 'unitWaterCrossing')) return { kind, id, node: tree[id] };
+    return null;
+  })();
+  const link = (kind, id, node) => `<span class="encyclopedia-unlock-link" data-kind="${kind}" data-target="${id}">${node.icon} ${node.name}</span>`;
+  for(const id in UNIT_TYPES){
+    const unit = UNIT_TYPES[id];
+    const sources = [];
+    if(unit.requiresUnlock){
+      for(const [kind, tree] of [['tech', TECH_TREE], ['culture', CULTURE_TREE]]) for(const nodeId in tree)
+        if((tree[nodeId].effects || []).some(effect => effect.type === 'unlockUnit' && effect.target === id)) sources.push(link(kind, nodeId, tree[nodeId]));
+    }
+    const unlockText = unit.requiresUnlock ? (sources.length ? `科技/文化解鎖：${sources.join('、')}` : '尚未設定解鎖來源') : '初始解鎖';
+    const waterText = waterNode ? `可穿越水域（每格 2 移動力），需解鎖 ${link(waterNode.kind, waterNode.id, waterNode.node)}；解鎖前水域不可通行` : '水域不可通行';
+    const details = (unit.details || []).map(text => `<div style="margin-top:3px;">${text}</div>`).join('');
+    const html = `
+      <div id="encyclopedia-card-unit:${id}" class="encyclopedia-card" style="background:#101820; border:1px solid var(--line); border-radius:8px; padding:12px; border-left: 4px solid ${unit.color}; display:flex; flex-direction:column; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="font-size:24px;">${unit.emoji}</span>
+          <div>
+            <div style="font-size:14px; font-weight:bold; color:var(--text);">${unit.name} <span style="font-size:10px; color:${unit.color};">[單位]</span></div>
+            <div style="font-size:11px; color:var(--muted);">生產成本 ${unit.productionCost} ⚙️ · 移動力 ${unit.movement}</div>
+          </div>
+        </div>
+        <div style="font-size:11px; color:var(--muted); line-height:1.4; border-top:1px solid var(--line); padding-top:6px; margin-top:2px;">
+          <div><b>簡介：</b>${unit.desc || ''}</div>
+          ${details}
+          <div style="margin-top:3px; color:var(--blue);"><b>移動消耗：</b>平原 1 · 丘陵／森林／沙漠／雪地／濕地 2 · 山地 3 · ${waterText}</div>
+          <div style="margin-top:3px; color:var(--gold);"><b>解鎖條件：</b>${unlockText}</div>
+        </div>
+      </div>`;
+    entries.push({ id: `unit:${id}`, category: 'unit', html, search: [unit.name, unit.emoji, '單位', unit.desc, ...(unit.details || []), htmlToText(unlockText)].join(' ').toLowerCase() });
+  }
+}
+
+function matchesEncyclopedia(entry){
+  if(encyclopediaState.category !== 'all' && entry.category !== encyclopediaState.category) return false;
+  const terms = encyclopediaState.query.toLowerCase().split(/\s+/).filter(Boolean);
+  return terms.every(term => entry.search.includes(term));   // 多個關鍵字用空白分隔，全部符合才顯示
+}
+
+function bindEncyclopediaLinks(el){
   el.querySelectorAll('.encyclopedia-link').forEach(link => {
     link.addEventListener('click', (e) => {
       e.stopPropagation();
-      const targetId = link.getAttribute('data-target');
-      const targetEl = $(`encyclopedia-card-${targetId}`);
+      const targetEl = $(`encyclopedia-card-${link.getAttribute('data-target')}`);
       if (targetEl) {
-        // 平滑滾動到該張卡片
         targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        // 加上金色發光高亮特效
         targetEl.classList.add('highlight-flash');
-        setTimeout(() => {
-          targetEl.classList.remove('highlight-flash');
-        }, 1500);
+        setTimeout(() => targetEl.classList.remove('highlight-flash'), 1500);
       }
     });
   });
-
   el.querySelectorAll('.encyclopedia-unlock-link').forEach(link => {
     link.addEventListener('click', () => {
       document.dispatchEvent(new CustomEvent('navigate-to-tree-node', {
@@ -795,47 +1091,40 @@ export function renderEncyclopedia() {
   });
 }
 
-export function renderWonders(onSelect){
-  const el = $('wondersContainer');
-  if(!el) return;
-  const wonders = Object.entries(CARDS).filter(([, card]) => card.rarity === 'wonder');
-  if(!wonders.length){ el.innerHTML = '<p>目前還沒有設定奇觀。</p>'; return; }
-
-  el.innerHTML = `<div class="wonder-grid">${wonders.map(([id, wonder]) => {
-    const source = [];
-    for(const [kind, tree] of [['tech', TECH_TREE], ['culture', CULTURE_TREE]]){
-      for(const nodeId in tree){
-        const node = tree[nodeId];
-        if((node.effects || []).some(effect => effect.type === 'unlockWonder' && effect.target === id)){
-          source.push(`<span class="wonder-unlock-link" data-kind="${kind}" data-target="${nodeId}">${node.icon} ${node.name}</span>`);
-        }
-      }
-    }
-    const construction = state.board.find(cell => cell.construction?.wonderId === id);
-    const built = state.board.some(cell => cell.building === id);
-    const unlocked = isWonderUnlocked(id);
-    const alreadyStarted = !!construction || built;
-    const selected = state.selectedWonder === id;
-    const disabled = !unlocked || alreadyStarted || state.gold < wonder.cost.gold || state.gameOver;
-    const status = built ? '已完工' : construction ? `施工中 · 剩 ${construction.construction.turnsRemaining} 回合` : !unlocked ? '尚未解鎖' : state.gold < wonder.cost.gold ? `金幣不足（需要 ${wonder.cost.gold} ◈）` : `建造費 ${wonder.cost.gold} ◈ · ${wonder.buildTurns} 回合`;
-    return `<article id="wonder-card-${id}" class="wonder-card${selected ? ' selected' : ''}">
-      <div class="wonder-card-title"><span class="emoji">${wonder.emoji}</span><div><h3>${wonder.name}</h3><small>${wonder.type} · ${RARITY_CONFIG.wonder.name}</small></div></div>
-      <p>${describeCard(wonder)}</p>
-      <div class="wonder-details"><span>費用：${wonder.cost.gold} ◈</span><span>工期：${wonder.buildTurns} 回合</span><span>完工得分：${RARITY_CONFIG.wonder.score} 分</span></div>
-      <div class="wonder-source"><b>解鎖需求：</b>${source.length ? source.join('、') : '尚未設定'}</div>
-      <div class="wonder-status">${status}</div>
-      <button class="primary wonder-build-btn" data-wonder="${id}" ${disabled ? 'disabled' : ''}>${selected ? '已選擇' : alreadyStarted ? (built ? '已建造' : '建造中') : '選擇建造'}</button>
-    </article>`;
-  }).join('')}</div>`;
-
-  el.querySelectorAll('.wonder-build-btn').forEach(button => {
-    button.addEventListener('click', () => onSelect?.(button.dataset.wonder));
-  });
-  el.querySelectorAll('.wonder-unlock-link').forEach(link => {
-    link.addEventListener('click', () => {
-      document.dispatchEvent(new CustomEvent('navigate-to-tree-node', {
-        detail: { kind: link.dataset.kind, target: link.dataset.target }
-      }));
-    });
-  });
+function renderEncyclopediaGrid(){
+  const grid = $('encyclopediaGrid');
+  if(!grid) return;
+  const entries = [];
+  buildingEntries(entries);
+  unitEntries(entries);
+  const counts = { building: 0, wonder: 0, unit: 0 };
+  entries.forEach(entry => counts[entry.category]++);
+  const countEl = $('encyclopediaBuildingCount');
+  if(countEl) countEl.textContent = `建築 ${counts.building} · 奇觀 ${counts.wonder} · 單位 ${counts.unit}`;
+  const shown = entries.filter(matchesEncyclopedia);
+  const info = $('encyclopediaResultInfo');
+  if(info) info.textContent = encyclopediaState.query || encyclopediaState.category !== 'all' ? `找到 ${shown.length} 筆` : '';
+  grid.innerHTML = shown.length
+    ? `<div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap:12px;">${shown.map(entry => entry.html).join('')}</div>`
+    : '<div class="production-empty">找不到符合的項目，試試其他關鍵字或切換分類。</div>';
+  bindEncyclopediaLinks(grid);
+  document.querySelectorAll('#encyclopediaToolbar [data-category]').forEach(button =>
+    button.classList.toggle('active', button.dataset.category === encyclopediaState.category));
 }
+
+export function renderEncyclopedia() {
+  const el = $('encyclopediaContainer');
+  if(!el) return;
+  if(!el.querySelector('#encyclopediaGrid')){
+    el.innerHTML = `<div id="encyclopediaToolbar" class="encyclopedia-toolbar">
+        <input id="encyclopediaSearch" type="search" placeholder="🔍 搜尋名稱、效果、解鎖條件…（多個關鍵字用空白分隔）" autocomplete="off" value="${encyclopediaState.query.replace(/"/g, '&quot;')}">
+        <div class="encyclopedia-categories">${ENCYCLOPEDIA_CATEGORIES.map(([id, label]) => `<button type="button" class="subtle" data-category="${id}">${label}</button>`).join('')}</div>
+        <span id="encyclopediaResultInfo" class="encyclopedia-result-info"></span>
+      </div><div id="encyclopediaGrid"></div>`;
+    el.querySelector('#encyclopediaSearch').addEventListener('input', event => { encyclopediaState.query = event.target.value; renderEncyclopediaGrid(); });
+    el.querySelector('#encyclopediaSearch').addEventListener('keydown', event => { if(event.key === 'Escape'){ event.target.value = ''; encyclopediaState.query = ''; renderEncyclopediaGrid(); event.stopPropagation(); } });
+    el.querySelectorAll('[data-category]').forEach(button => button.addEventListener('click', () => { encyclopediaState.category = button.dataset.category; renderEncyclopediaGrid(); }));
+  }
+  renderEncyclopediaGrid();
+}
+

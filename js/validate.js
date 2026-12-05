@@ -4,6 +4,7 @@
 import { CARDS, OUTPUTS, LANDFORM_NAMES, BIOME_NAMES, TECH_TREE, CULTURE_TREE, cardPool } from './config.js';
 import { EFFECT_TYPES, TREE_EFFECT_TYPES } from './effects.js';
 import { targetList } from './board.js';
+import { UNIT_TYPES } from './units.js';
 import { createCity } from './cities.js';
 export { validateBalance } from './balance.js';   // 平衡檢查（改造 1.2 倍規則）；與結構檢查分開，不會在遊戲啟動時打擾玩家
 
@@ -152,7 +153,8 @@ export function validateCards(cards = CARDS, pool = cardPool, trees = { tech: TE
         const allowed = ['type', ...spec.needs, ...spec.optional];
         for (const k in e) if (!allowed.includes(k)) bad(w, `${e.type} 沒有 "${k}" 這個欄位（可用：${allowed.join(' / ')}）。`);
         for (const f of spec.needs) if (e[f] === undefined) bad(w, `${e.type} 需要欄位 "${f}"。`);
-        if (e.target !== undefined) checkTarget(w, e.target);
+        if (e.target !== undefined && e.type !== 'unlockUnit') checkTarget(w, e.target);
+        if (e.type === 'unlockUnit' && !(typeof e.target === 'string' && e.target in UNIT_TYPES)) bad(w, `unlockUnit 的 target "${e.target}" 不是任何單位的 id（可用：${Object.keys(UNIT_TYPES).join(' / ')}）。`);
         
         if (e.type === 'unlockBuilding') { 
           if (typeof e.target === 'string') {

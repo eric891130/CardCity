@@ -94,7 +94,9 @@ button:hover:not(:disabled){filter:brightness(1.14);transform:translateY(-1px)}b
 .resource-breakdown-row.empire{border-style:dashed}.resource-breakdown-total{margin:12px 0 0;color:var(--gold)!important;font-weight:700}.resource-breakdown-note{color:var(--muted);font-size:10px}
 .right-col{display:flex;flex-direction:column;gap:14px}.section-body{padding:13px 15px}.mission{padding:10px 11px;border:1px solid var(--line);border-radius:10px;margin-bottom:9px;background:#1d2d37}.mission:last-child{margin-bottom:0}.mission-title{display:flex;justify-content:space-between;gap:8px;font-weight:700}.mission p{color:var(--muted);margin:4px 0 8px;font-size:12px}.progress{height:6px;background:#344650;border-radius:99px;overflow:hidden}.progress i{display:block;height:100%;background:var(--green);border-radius:99px}.reward{font-size:11px;color:var(--gold);margin-top:6px}
 .hand{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:8px}.hand>.card{min-width:0;width:100%;text-align:left;padding:9px 7px;background:linear-gradient(160deg,#2a3f4a,#1e3039);border:1px solid #49616b;border-radius:11px;display:flex;flex-direction:column;gap:5px;min-height:145px;position:relative}.hand>.card.active{border:2px solid var(--gold);padding:8px 6px;box-shadow:0 0 0 2px #f4c86a22}.hand>.card .c-emoji{font-size:25px}.hand>.card .c-name{font-weight:800;font-size:12px}.hand>.card .c-desc{font-size:10px;color:var(--muted);line-height:1.35;flex:1}.hand>.card .cost{font-size:10px;color:var(--gold);font-weight:700}.hand>.card .type{font-size:9px;text-transform:uppercase;color:#9ed9f7}
-.hand-dock-shell{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;align-items:stretch;max-width:1600px;margin:0 auto;width:calc(100% - 44px)}
+.hand-dock-shell{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;align-items:stretch;max-width:1600px;margin:0 auto;width:calc(100% - 44px);pointer-events:none}
+.hand-dock-shell:not(.collapsed){pointer-events:auto}
+.hand-dock-shell.collapsed .hand-toggle{pointer-events:auto}
 .hand-dock{flex:1;min-width:0;min-height:0;overflow:hidden;box-shadow:0 -10px 25px #101820aa;opacity:1;transform:translateX(0);clip-path:inset(0 0 0 0);visibility:visible;transition:opacity .22s ease,transform .38s cubic-bezier(.2,.75,.25,1),clip-path .38s cubic-bezier(.2,.75,.25,1),visibility 0s}
 .hand-dock-shell.collapsed .hand-dock{opacity:0;transform:translateX(-26px);clip-path:inset(0 100% 0 0);visibility:hidden;pointer-events:none;transition:opacity .22s ease,transform .38s cubic-bezier(.2,.75,.25,1),clip-path .38s cubic-bezier(.2,.75,.25,1),visibility 0s linear .38s}
 .hand-toggle{position:fixed;left:max(0px,calc(25vw - 422px));bottom:clamp(88px,14vh,150px);z-index:7;width:66px;height:66px;padding:0;display:grid;place-items:center;border-radius:50%;transform:none;background:#111d25ed;border-color:var(--gold);color:var(--gold);font-size:13px;font-weight:800;box-shadow:0 0 14px #0008;transition:transform .2s ease,background .2s ease,box-shadow .2s ease}
@@ -166,6 +168,34 @@ kbd{display:inline-block;min-width:16px;padding:0 4px;margin-left:6px;border:1px
 .production-queue-item.dragging { opacity: .45; }
 .production-queue-item.drag-over { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
 .production-drag-handle { margin-right: 5px; color: var(--muted); cursor: grab; user-select: none; }
+.cell .unit-markers { position:absolute; left:50%; top:43%; transform:translate(-50%,-50%); z-index:7; display:flex; gap:2px; pointer-events:none; }
+.cell .unit-marker {
+  position:relative;
+  display:block;
+  width:clamp(10px,1.1vw,15px);
+  height:clamp(10px,1.1vw,15px);
+  border:2px solid #fff;
+  border-radius:50%;
+  background:var(--unit-color);
+  box-shadow:0 1px 5px #000c;
+  pointer-events:auto;
+  cursor:pointer;
+}
+
+.cell .unit-marker.selected {
+  outline:2px solid var(--gold);
+  outline-offset:2px;
+}
+
+/* 單位移動路線：箭頭從單位延伸到目的地 */
+.board { position:relative; }
+.board .unit-routes { position:absolute; inset:0; width:100%; height:100%; z-index:8; pointer-events:none; overflow:hidden; }
+.unit-route { fill:none; stroke:#fff; stroke-opacity:.85; stroke-width:4; stroke-linecap:round; stroke-linejoin:round; stroke-dasharray:7 5; vector-effect:non-scaling-stroke; filter:drop-shadow(0 0 2px #000); }
+.unit-route.selected { stroke:var(--gold); stroke-opacity:1; stroke-width:5; }
+.unit-info { display:grid; gap:6px; padding:9px; border:1px solid var(--line); border-radius:8px; background:var(--panel); font-size:12px; }
+.unit-info b { color:var(--text); font-size:14px; }
+.unit-info small { color:var(--muted); }
+.unit-production-item { border-color:#f59e0b66; }
 
 @media (max-width: 760px) {
   .hand-dock-shell { width: calc(100% - 24px); }
@@ -176,3 +206,50 @@ kbd{display:inline-block;min-width:16px;padding:0 4px;margin-left:6px;border:1px
 @media (prefers-reduced-motion: reduce) {
   .hand-dock,.hand-toggle { transition: none; }
 }
+
+/* 大地圖：縮放檔位、平移與 Canvas 遠景 */
+.board.canvas-mode { display:block; aspect-ratio:1 / 1; border-radius:8px; overflow:hidden; background:#10181d; }
+.board-canvas { display:block; width:100%; height:100%; cursor:grab; touch-action:none; }
+.board-canvas:active { cursor:grabbing; }
+.view-controls { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+.view-controls[hidden] { display:none; }
+.view-controls button { padding:4px 8px; font-size:12px; }
+.view-controls .view-level.active { border-color:var(--gold); color:var(--gold); }
+.view-controls .view-pan { display:inline-flex; gap:2px; margin-left:4px; }
+.view-controls .view-range { color:var(--muted); font-size:11px; margin-left:2px; }
+/* 載入地圖的進度條 */
+.loading-overlay { position:fixed; inset:0; z-index:1000; display:grid; place-items:center; background:#0b1217f0; backdrop-filter:blur(4px); }
+.loading-overlay[hidden] { display:none; }
+.loading-card { width:min(420px,86vw); padding:22px 24px; border:1px solid var(--line); border-radius:14px; background:var(--panel); box-shadow:0 12px 40px #000a; }
+.loading-title { font-size:16px; font-weight:800; margin-bottom:14px; }
+.loading-bar { height:12px; border-radius:99px; background:#0d151b; border:1px solid var(--line); overflow:hidden; }
+.loading-fill { height:100%; width:0; border-radius:99px; background:linear-gradient(90deg,#3d8c88,#74d7a5); transition:width .18s ease-out; }
+.loading-detail { display:flex; justify-content:space-between; margin-top:8px; color:var(--muted); font-size:12px; }
+.loading-detail b { color:var(--text); }
+
+/* 勝利目標分頁 */
+.victory-grid { display:grid; gap:12px; }
+.victory-card { padding:14px 16px; border:1px solid var(--line); border-radius:12px; background:var(--panel); display:grid; gap:8px; }
+.victory-card h3 { margin:0; font-size:15px; }
+.victory-card p { margin:0; color:var(--muted); font-size:13px; }
+.victory-card.won { border-color:var(--gold); box-shadow:0 0 0 1px var(--gold) inset; }
+.victory-steps { list-style:none; margin:0; padding:0; display:grid; gap:4px; font-size:13px; }
+.victory-steps li { color:var(--muted); } .victory-steps li.done { color:var(--green); }
+.victory-progress { height:10px; border-radius:99px; background:#0d151b; border:1px solid var(--line); overflow:hidden; }
+.victory-progress i { display:block; height:100%; background:linear-gradient(90deg,#3d8c88,#74d7a5); }
+.victory-locked { color:var(--muted); }
+.victory-card button { justify-self:start; }
+
+/* 商人模式切換 */
+.merchant-modes { display:flex; gap:6px; }
+.merchant-modes .merchant-mode { padding:4px 8px; font-size:12px; }
+.merchant-modes .merchant-mode.active { border-color:var(--gold); color:var(--gold); }
+
+/* 圖鑑：搜尋列與分類 */
+.encyclopedia-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; position:sticky; top:0; z-index:2; padding:6px 0; background:#17252ef5; }
+.encyclopedia-toolbar input[type="search"] { flex:1 1 260px; min-width:200px; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:#0d151b; color:var(--text); font-size:13px; }
+.encyclopedia-toolbar input[type="search"]:focus { outline:none; border-color:var(--gold); }
+.encyclopedia-categories { display:flex; gap:4px; }
+.encyclopedia-categories button { padding:5px 10px; font-size:12px; }
+.encyclopedia-categories button.active { border-color:var(--gold); color:var(--gold); }
+.encyclopedia-result-info { color:var(--muted); font-size:12px; }

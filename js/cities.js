@@ -30,7 +30,7 @@ export function createCity(id, props = {}) {
     isCapital: id === CAPITAL_ID,
     // 存量（開局值與舊版單一城市相同）
     storedFood: 5, currentPopulation: 2, bonusPopulation: 0, lostPopulation: 0,
-    production: 0, constructionQueue: [],
+    production: 0, constructionQueue: [], unitQueue: [], productionOrder: [], nextUnitId: 1,
     // 以下由 calculate() 重算
     maxPopulation: 0, maxStoredFood: 25, population: 0, usedPop: 0, assignedPopulation: 0, assignedWorkers: 0, unassignedWorkers: 0, reservedPop: 0, projectedGrowth: 0, perTurn: { food: 0, production: 1 },
     ...props

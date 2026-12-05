@@ -11,6 +11,8 @@ export const SHORTCUT_LIST = [
   { keys: ['X'], desc: '拆除已選取的建築（不退款，需連按兩次確認）', scope: '城市' },
   { keys: ['B', 'T', 'C', 'M'], desc: '切換分頁：城市 / 科技 / 文化 / 任務' },
   { keys: ['Esc'], desc: '依序：關閉視窗 → 取消拆除確認 → 取消選牌 → 取消選取格子' },
+  { keys: ['←', '↑', '↓', '→'], desc: '大地圖：平移檢視範圍', scope: '城市' },
+  { keys: ['+', '-'], desc: '大地圖：切換縮放檔位（詳細 / 近景 / 遠景 / 全圖）', scope: '城市' },
   { keys: ['?', 'H'], desc: '開啟 / 關閉本說明' }
 ];
 
@@ -44,6 +46,12 @@ function dispatch(key, h) {
     case 't': h.tab('tech'); return true;
     case 'c': h.tab('culture'); return true;
     case 'm': h.tab('missions'); return true;
+    case 'arrowleft': return !!h.pan(-1, 0);
+    case 'arrowright': return !!h.pan(1, 0);
+    case 'arrowup': return !!h.pan(0, -1);
+    case 'arrowdown': return !!h.pan(0, 1);
+    case '+': case '=': return !!h.zoom(-1);
+    case '-': case '_': return !!h.zoom(1);
     case 'escape': h.escape(); return true;
     case '?': case 'h': h.toggleHelp(); return true;
   }

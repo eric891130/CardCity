@@ -1,11 +1,13 @@
 import { state, playSound, message } from './state.js';
-import { RARITY_CONFIG , CARDS, LANDFORM_NAMES, BIOME_NAMES, TERRAIN_NAMES, SHOP_ITEMS, MISSION_POOL, cardPool, MAX_TURNS, SIZE, OUTPUTS, BASE_PER_TURN, BASE_CITY_PER_TURN, getRequiredScoreForTurn, TECH_TREE , CULTURE_TREE } from './config.js';
+import { RARITY_CONFIG , CARDS, LANDFORM_NAMES, BIOME_NAMES, TERRAIN_NAMES, SHOP_ITEMS, MISSION_POOL, cardPool, MAX_TURNS, SIZE, OUTPUTS, BASE_PER_TURN, BASE_CITY_PER_TURN, TECH_TREE , CULTURE_TREE } from './config.js';
 import { CAPITAL_ID, TOWN_CENTER_ID, townCenterRadius, createCity, cityOfCell, activeCity, capitalCity, sumCities, cityLabel, claimCityRange, nextCityId } from './cities.js';
 import { countBuilding, uniqueBuildingTypes, hasRiver } from './board.js';
 import { computeCellStats, computeOnBuild, unlockedBuildingIds, activeTreeEffects } from './effects.js';
-import { generateMap, randomSeed } from './mapgen.js';
-import { enqueueConstruction, advanceConstructionQueues, reorderConstructionProject } from './production.js';
+import { checkVictories } from './victory.js';
+import { generateMap, generateMapAsync, randomSeed } from './mapgen.js';
+import { enqueueConstruction, reorderProductionProject } from './production.js';
 import { assignedWorkers, assignedPopulation, assignWorkers, maxAssignableWorkers, normalizeWorkerAssignments, seedLegacyWorkers } from './workers.js';
+import { UNIT_TYPES, enqueueUnitProduction, advanceUnitMovement, orderUnitMovement, canFoundCityWithSettler } from './units.js';
 
 export function rand(a){return a[Math.floor(Math.random()*a.length)]}
 export function shuffle(a){let b=[...a];for(let i=b.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[b[i],b[j]]=[b[j],b[i]]}return b}
@@ -18,6 +20,12 @@ export function newCard(id){return {id:crypto.randomUUID?crypto.randomUUID():Str
 let lastMapInfo = null;
 export function terrainMap(seed){
   const result = generateMap(seed === undefined ? randomSeed() : seed);
+  lastMapInfo = { seed: result.seed, attempts: result.attempts, ok: result.ok, checks: result.checks };
+  return result.map;
+}
+// 與 terrainMap 相同，但會回報進度（供載入進度條使用）
+export async function terrainMapAsync(seed, onProgress){
+  const result = await generateMapAsync(seed === undefined ? randomSeed() : seed, onProgress);
   lastMapInfo = { seed: result.seed, attempts: result.attempts, ok: result.ok, checks: result.checks };
   return result.map;
 }
@@ -54,6 +62,7 @@ export function createGameState({ board, mapSeed, unlockedTechs, unlockedCulture
   return {
     turn: 1, gold: 5, faith: 10,
     cities,     // 目前只有首都一座城市
+    units: [], selectedUnitId: null,
     activeCityId: CAPITAL_ID,
     bonusScore: zeroScores(), scores: zeroScores(),
     unlockedAchievements: [], achievementScore: 0,
@@ -64,8 +73,8 @@ export function createGameState({ board, mapSeed, unlockedTechs, unlockedCulture
     culturePoints: 0, unlockedCultures,
     activeMissions: [], board, hand: [], deck: [], shop: [],
     tradePrices: { foodBuy: 7, foodSell: 4, stockPrice: 12, stockHistory: [12], shares: { city: 0 }, cardRefreshCost: 5, cardOffers: [] },
-    mapSeed,
-    selected: null, selectedWonder: null, log: [],
+    mapSeed, mapSize: SIZE,
+    selected: null, log: [],
     gameOver: false
   };
 }
@@ -115,15 +124,8 @@ export function isWonderUnlocked(wonderId){
   return availableWonders().includes(wonderId);
 }
 
-function wonderAlreadyStarted(wonderId){
-  return state.board.some(cell => cell.building === wonderId || cell.construction?.wonderId === wonderId);
-}
-
-export function canPlaceWonder(wonderId, cell){
-  const wonder = CARDS[wonderId];
-  return !!wonder && wonder.rarity === 'wonder' && !state.gameOver && isWonderUnlocked(wonderId) &&
-    !!cityOfCell(cell) && !wonderAlreadyStarted(wonderId) && !cell.building && !cell.construction && matchesLand(cell, wonder) &&
-    state.gold >= wonder.cost.gold;
+export function wonderAlreadyStarted(wonderId){
+  return state.board.some(cell => cell.building === wonderId || cell.construction?.wonderId === wonderId || cell.construction?.buildingId === wonderId);
 }
 
 // 判斷某個建築目前是否「已解鎖」（可用於升級檢核或抽卡）
@@ -424,13 +426,15 @@ export function canPlace(card,cell){
 
 export function queueBuildingConstruction(buildingId, cell){
   const card = CARDS[buildingId];
+  const isWonder = card?.rarity === 'wonder';
   if(state.gameOver){ message('遊戲已結束，無法開始施工。', true); return false; }
-  if(!card || card.rarity === 'wonder' || card.isTownCenter || !availableCardPool().includes(buildingId)){
-    message('此建築尚未解鎖為可建造項目。', true); return false;
+  if(!card || card.isTownCenter || (isWonder ? !isWonderUnlocked(buildingId) : !availableCardPool().includes(buildingId))){
+    message(isWonder ? `尚未解鎖 ${card?.name || '這座奇觀'}，請先完成對應科技或文化節點。` : '此建築尚未解鎖為可建造項目。', true); return false;
   }
+  if(isWonder && wonderAlreadyStarted(buildingId)){ message(`${card.name} 已經開始建造或已完成；每局只能建造一座。`, true); return false; }
   if(!cell || cell.building || cell.construction){ message('建設佇列只能指定未占用的空格。', true); return false; }
   const city = cityOfCell(cell);
-  if(!city){ message('建築必須指定在城鎮中心領地內。', true); return false; }
+  if(!city){ message(isWonder ? '奇觀必須建在城鎮中心的建造範圍內。' : '建築必須指定在城鎮中心領地內。', true); return false; }
   if(!matchesLand(cell, card)){
     message(card.requiresRiver && !hasRiver(cell) ? `${card.name} 必須建在有河流流經邊界的格子旁。` : `${card.name} 不能建在${landDescription(cell)}。`, true);
     return false;
@@ -440,14 +444,41 @@ export function queueBuildingConstruction(buildingId, cell){
   calculate();
   state.inspectedCell = { x:cell.x, y:cell.y };
   playSound('place');
-  addLog(`將 ${card.name} 的地基排入${city.name}建設佇列（需求 ${result.project.productionCost} ⚙️、金幣 -${result.project.goldCost} ◈，預估 ${result.project.turnsTotal} 回合）。`);
-  message(`${card.name} 地基已排入${city.name}的建設佇列，之後每回合會自動投入生產力。`, false, true);
+  addLog(`將 ${card.name} 的${isWonder ? '奇觀工地' : '地基'}排入${city.name}建設佇列（需求 ${result.project.productionCost} ⚙️，預估 ${result.project.turnsTotal} 回合；不需金幣）。`);
+  message(`${card.name} ${isWonder ? '工地' : '地基'}已排入${city.name}的建設佇列，之後每回合會自動投入生產力。`, false, true);
   return true;
+}
+
+export function queueCityUnit(unitType = 'settler', city = activeCity()){
+  if(state.gameOver){ message('遊戲已結束，無法生產單位。', true); return false; }
+  if(!city || !state.cities?.some(item => item.id === city.id) || !UNIT_TYPES[unitType]) return false;
+  const result = enqueueUnitProduction(city, unitType);
+  if(result.error){ message(result.error, true); return false; }
+  addLog(`將 ${UNIT_TYPES[unitType].name} 排入${city.name}生產佇列（需求 ${result.project.productionCost} ⚙️）。`);
+  message(`${UNIT_TYPES[unitType].name} 已排入${city.name}生產佇列；建築佇列完成後會投入剩餘生產力。`, false, true);
+  return true;
+}
+
+export function moveSelectedUnitTo(unitId, destination){
+  if(state.gameOver) return { error:'遊戲已結束，單位無法移動。' };
+  const result = orderUnitMovement(unitId, destination, state.board);
+  if(result.error) return result;
+  const unit = result.unit;
+  const type = UNIT_TYPES[unit.type];
+  if(result.events?.length){
+    for(const text of result.events) addLog(text);
+    message(result.events[result.events.length - 1], false, true);
+    return result;
+  }
+  message(result.arrived
+    ? `${type.name}已抵達 (${unit.x}, ${unit.y})，剩餘移動力 ${unit.movesLeft}。`
+    : `${type.name}移動 ${result.moved} 格，目前位於 (${unit.x}, ${unit.y})；目的地 (${unit.destination.x}, ${unit.destination.y}) 會在後續回合繼續前往。`, false, true);
+  return result;
 }
 
 export function reorderCityConstruction(city, sourceId, targetId, after = false){
   if(state.gameOver || !city || !state.cities?.some(item => item.id === city.id)) return false;
-  const changed = reorderConstructionProject(city, sourceId, targetId, after);
+  const changed = reorderProductionProject(city, sourceId, targetId, after);
   if(changed){
     calculate();
     message('建設佇列順序已更新。', false, true);
@@ -455,10 +486,17 @@ export function reorderCityConstruction(city, sourceId, targetId, after = false)
   return changed;
 }
 
+export function reorderCityProduction(city, sourceId, targetId, after = false){
+  if(state.gameOver || !city || !state.cities?.some(item => item.id === city.id)) return false;
+  const changed = reorderProductionProject(city, sourceId, targetId, after);
+  if(changed){ calculate(); message('生產佇列順序已更新。', false, true); }
+  return changed;
+}
+
 function completeProductionProject(project, city, cell){
   if(!cell || cell.construction?.projectId !== project.id || cell.building || cityOfCell(cell)?.id !== city.id) return false;
   const card = CARDS[project.buildingId];
-  if(!card || card.rarity === 'wonder' || card.isTownCenter || !matchesLand(cell, card)) return false;
+  if(!card || card.isTownCenter || !matchesLand(cell, card)) return false;
 
   calculate(); // 從佇列移除本項目後重算，確認保留中的人口與本項目可如期接手。
   delete cell.construction;
@@ -474,7 +512,62 @@ function completeProductionProject(project, city, cell){
   calculate();
   playSound('place');
   addLog(`${city.name}完成建設：${card.name}（${project.x},${project.y}）。`);
+  if(card.rarity === 'wonder'){ playSound('win'); addLog(`奇觀 ${card.name} 已完工！`); }
   return true;
+}
+
+function advanceCityProductionQueues(cities){
+  for(const city of cities){
+    city.constructionQueue ||= []; city.unitQueue ||= [];
+    city.productionOrder ||= [...city.constructionQueue, ...city.unitQueue].map(project => project.id);
+    const buildings = new Map(city.constructionQueue.map(project => [project.id, project]));
+    const units = new Map(city.unitQueue.map(project => [project.id, project]));
+    for(const project of [...city.constructionQueue, ...city.unitQueue]) if(!city.productionOrder.includes(project.id)) city.productionOrder.push(project.id);
+    city.production = Math.max(0, (Number(city.production) || 0) + (Number(city.perTurn?.production) || 0));
+
+    while(city.productionOrder.length){
+      const id = city.productionOrder[0], building = buildings.get(id), unitProject = units.get(id);
+      const project = building || unitProject;
+      if(!project){ city.productionOrder.shift(); continue; }
+      const center = unitProject && state.board.find(cell => cell.building === TOWN_CENTER_ID && cityOfCell(cell)?.id === city.id);
+      if(unitProject && !center) break;
+      const remaining = Math.max(0, project.productionCost - (Number(project.productionSpent) || 0));
+      const invested = Math.min(city.production, remaining);
+      project.productionSpent = (Number(project.productionSpent) || 0) + invested;
+      city.production -= invested;
+      if(project.productionSpent + 1e-9 < project.productionCost) break;
+
+      if(building){
+        const index = city.constructionQueue.indexOf(project);
+        city.constructionQueue.splice(index, 1); city.productionOrder.shift();
+        const cell = state.board.find(item => item.x === project.x && item.y === project.y);
+        if(!completeProductionProject(project, city, cell)){
+          city.constructionQueue.splice(index, 0, project); city.productionOrder.unshift(id);
+          city.production += project.productionCost - project.productionSpent;
+          if(cell?.construction?.projectId === id) cell.construction.waitingForPlacement = true;
+          break;
+        }
+      } else {
+        city.unitQueue.splice(city.unitQueue.indexOf(project), 1); city.productionOrder.shift();
+        const type = UNIT_TYPES[project.unitType];
+        state.units.push({ id:project.id, type:project.unitType, cityId:city.id, x:center.x, y:center.y, movesLeft:type.movement, destination:null });
+        addLog(`訓練完成：${type.name}，已部署至 (${center.x}, ${center.y})。`);
+      }
+    }
+
+    let workAhead = 0;
+    for(const id of city.productionOrder){
+      const project = buildings.get(id) || units.get(id); if(!project) continue;
+      const remaining = Math.max(0, project.productionCost - (Number(project.productionSpent) || 0));
+      project.turnsRemaining = remaining ? Math.max(1, Math.ceil(Math.max(0, workAhead + remaining - city.production) / Math.max(1, Number(city.perTurn?.production) || 1))) : 0;
+      const cell = buildings.has(id) ? state.board.find(item => item.x === project.x && item.y === project.y) : null;
+      if(cell?.construction?.projectId === id){
+        cell.construction.queued = id !== city.productionOrder[0];
+        cell.construction.turnsRemaining = project.turnsRemaining;
+      }
+      workAhead += remaining;
+    }
+  }
 }
 
 function snapshotTotals(city){
@@ -566,17 +659,24 @@ function describeGains(gains){
   }).join('、');
 }
 
-export function foundCity(cell){
+export function foundCity(cell, unitId = state.selectedUnitId){
   const center = CARDS[TOWN_CENTER_ID];
   if(state.gameOver){ message('遊戲已結束，無法建立城市。', true); return false; }
-  if(!cell || cell.building || cell.construction){ message('城鎮中心只能建在空地上。', true); return false; }
-  if(cityOfCell(cell)){ message('城鎮中心必須建在尚未劃分的土地上。', true); return false; }
-  if(!matchesLand(cell, center)){ message(`城鎮中心不能建在${landDescription(cell)}。`, true); return false; }
-  if(state.gold < center.cost.gold){ message(`金幣不足！建立城市需要 ${center.cost.gold} ◈。`, true); return false; }
+  const unit = state.units?.find(item => item.id === unitId);
+  if(!unit || unit.type !== 'settler'){ message('必須選取一名開拓者才能建立城市。', true); return false; }
+  if(unit.destination){ message('開拓者尚未抵達指定地點。', true); return false; }
+  if(!canFoundCityWithSettler(unitId, cell)){
+    if(!cell || cell.building || cell.construction) message('城鎮中心只能建在空格上。', true);
+    else if(cityOfCell(cell)) message('開拓者必須位於尚未劃分的土地上才能建立城市。', true);
+    else if(!matchesLand(cell, center)) message(`城鎮中心不能建在${landDescription(cell)}。`, true);
+    else message('開拓者必須先移動到選定格子，才能建立城市。', true);
+    return false;
+  }
 
   const id = nextCityId(), city = createCity(id, { name:`城市 ${id}`, currentPopulation:1 });
-  state.gold -= center.cost.gold;
   state.cities.push(city);
+  state.units = state.units.filter(item => item.id !== unit.id);
+  state.selectedUnitId = null;
   cell.building = TOWN_CENTER_ID; cell.level = 1; cell.cityId = id;
   claimCityRange(state.board, id, cell);
   state.activeCityId = id;
@@ -614,7 +714,7 @@ export function placeCard(card,cell){
   if(cell.construction){ message('這格正在建造奇觀，暫時不能放置其他建築。', true); return false; }
   if(d.rarity === 'wonder'){ message('奇觀請從奇觀分頁選擇後開始建造。', true); return false; }
   if(d.isTownCenter){
-    if(!foundCity(cell)) return false;
+    if(!foundCity(cell, state.selectedUnitId)) return false;
     state.hand = state.hand.filter(c => c.id !== card.id);
     return true;
   }
@@ -644,31 +744,6 @@ export function placeCard(card,cell){
   calculate();
   addLog(`建造了 ${d.name}（-${d.cost.gold} ◈）。`);
   message(`成功建造 ${d.name}！`,false,true);
-  return true;
-}
-
-export function placeWonder(wonderId, cell){
-  if(state.gameOver) return false;
-  const wonder = CARDS[wonderId];
-  if(!wonder || wonder.rarity !== 'wonder') return false;
-  if(!isWonderUnlocked(wonderId)){ message(`尚未解鎖 ${wonder.name}，請先完成對應科技或文化節點。`, true); return false; }
-  if(wonderAlreadyStarted(wonderId)){ message(`${wonder.name} 已經開始建造或已完成；每局只能建造一座。`, true); return false; }
-  if(cell.building || cell.construction){ message('奇觀只能建在空地上。', true); return false; }
-  if(!cityOfCell(cell)){ message('奇觀必須建在城鎮中心的建造範圍內。', true); return false; }
-  if(!matchesLand(cell, wonder)){
-    message(wonder.requiresRiver && !hasRiver(cell) ? `${wonder.name} 必須建在有河流流經邊界的格子旁。` : `${wonder.name}不能建在${landDescription(cell)}。`, true);
-    return false;
-  }
-  if(state.gold < wonder.cost.gold){ message(`金幣不足！建造 ${wonder.name} 需要 ${wonder.cost.gold} ◈。`, true); return false; }
-
-  state.gold -= wonder.cost.gold;
-  cell.construction = { wonderId, turnsRemaining: wonder.buildTurns };
-  state.selectedWonder = null;
-  state.selected = null;
-  state.inspectedCell = { x: cell.x, y: cell.y };
-  playSound('place');
-  addLog(`開始建造奇觀 ${wonder.name}（-${wonder.cost.gold} ◈，需 ${wonder.buildTurns} 回合）。`);
-  message(`開始建造 ${wonder.name}！還需 ${wonder.buildTurns} 回合完成。`, false, true);
   return true;
 }
 
@@ -805,30 +880,6 @@ export function upgradeInspectedBuilding(targetChoiceId = null) {
   return true;
 }
 
-// 取得下一個階段性目標資訊：回傳 { turn, targetScore, remaining }，若沒有下一個門檻則回傳 null
-export function getNextMilestone() {
-  const currentTurn = state.turn;
-  const currentScore = calculateTotalScore();
-  
-													 
-  const upcomingTurns = [];
-  for (let turn = 10; turn < MAX_TURNS; turn += 10) {
-    if (turn >= currentTurn) upcomingTurns.push(turn);
-  }
-  if (upcomingTurns.length === 0) return null;
-
-																	
-
-  const targetTurn = upcomingTurns[0];
-  const targetScore = getRequiredScoreForTurn(targetTurn);
-															
-
-  return {
-    turn: targetTurn,
-    targetScore,
-    remaining: Math.max(0, targetScore - currentScore)
-  };
-}
 
 function advanceWonderConstructions(){
   for(const cell of state.board){
@@ -918,34 +969,18 @@ export function endTurn(){
   }
   playSound('coin');
 
-  // 人口歸零與回合門檻判定...（目前只有首都：首都人口歸零 = 遊戲結束；其他城市日後只會縮小，不結束遊戲）
-  if (capitalCity().currentPopulation <= 0) {
-    state.gameOver = true;
-    state.failReason = '糧食短缺導致人口完全流失，城市宣告荒廢！';
-    return;
-  }
-
   state.turn++;
   state.selected = null;
   advanceWonderConstructions();
-  advanceConstructionQueues(state.cities, completeProductionProject);
+  advanceCityProductionQueues(state.cities);
+  for(const result of advanceUnitMovement(state.units, state.board)){
+    for(const text of result.events || []) addLog(text);
+    if(!result.moved) continue;
+    addLog(`${UNIT_TYPES[result.unit.type]?.name || '單位'}依移動指令前往 (${result.unit.x}, ${result.unit.y})。`);
+  }
   calculate();
 
-  // 每 10 回合依公式檢查一次中期分數，不再依賴固定門檻表。
-  const checkingTurn = state.turn - 1;
-											
-  const requiredScore = getRequiredScoreForTurn(checkingTurn);
-  if (requiredScore !== null && calculateTotalScore() < requiredScore) {
-    state.gameOver = true;
-    state.failReason = `第 ${checkingTurn} 回合結束時總積分未達標（需要 ${requiredScore} 分）。`;
-    return;
-	 
-  }
-
-  if(state.turn > MAX_TURNS){
-    state.gameOver = true;
-    state.failReason = null;
-  } else {
+  if(!checkVictories()){
     state.hand = state.hand.filter(c => c.locked);
     while(state.hand.length < 5) {
       state.hand.push(drawFromDeck());

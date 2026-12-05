@@ -5,7 +5,9 @@ import { CARDS } from './config.js';
 
 export function constructionProductionCost(buildingId){
   const card = CARDS[buildingId];
-  return Math.max(1, Math.ceil(Number(card?.productionCost ?? card?.cost?.gold) || 1));
+  // 奇觀的金幣費用很高（200+），改用生產力後預設取金幣費的 1/4；想個別調整可在奇觀卡上填 productionCost
+  const fallback = card?.rarity === 'wonder' ? (Number(card.cost?.gold) || 0) / 4 : card?.cost?.gold;
+  return Math.max(1, Math.ceil(Number(card?.productionCost ?? fallback) || 1));
 }
 
 export function constructionTurns(city, buildingId){
@@ -14,20 +16,22 @@ export function constructionTurns(city, buildingId){
   const queuedWork = (city?.constructionQueue || []).reduce((sum, project) =>
     sum + Math.max(0, project.productionCost - (Number(project.productionSpent) || 0)), 0);
   const unspent = Math.max(0, queuedWork + constructionProductionCost(buildingId) - (Number(city?.production) || 0));
-  return Math.max(1, Number.isInteger(card?.productionTurns) ? card.productionTurns : 0, Math.ceil(unspent / output));
+  const minTurns = Number.isInteger(card?.productionTurns) ? card.productionTurns : Number.isInteger(card?.buildTurns) ? card.buildTurns : 0;   // 奇觀的工期當作最短回合數
+  return Math.max(1, minTurns, Math.ceil(unspent / output));
 }
 
 export function enqueueConstruction(city, cell, buildingId){
   const card = CARDS[buildingId];
-  if(!city || !cell || !card || card.rarity === 'wonder' || card.isTownCenter) return { error:'此建築不能加入一般建設佇列。' };
+  if(!city || !cell || !card || card.isTownCenter) return { error:'此建築不能加入建設佇列。' };
   if(cell.building || cell.construction) return { error:'指定格已被建築或施工占用。' };
   city.constructionQueue ||= [];
+  city.unitQueue ||= [];
+  city.productionOrder = [...new Set([...(city.productionOrder || []), ...city.constructionQueue.map(item => item.id), ...city.unitQueue.map(item => item.id)])];
   city.production = Number(city.production) || 0;
 
   const productionCost = constructionProductionCost(buildingId);
-  const goldCost = Math.max(0, Number(card.cost?.gold) || 0);
+  const goldCost = 0;   // 建造地基（含奇觀）只消耗生產力，不收金幣
   const populationCost = 0;
-  if(state.gold < goldCost) return { error:`金幣不足：${card.name} 需要 ${goldCost} ◈。` };
 
   const id = `${city.id}-${state.turn}-${city.nextConstructionId || 1}`;
   city.nextConstructionId = (city.nextConstructionId || 1) + 1;
@@ -37,8 +41,8 @@ export function enqueueConstruction(city, cell, buildingId){
     productionCost, productionSpent:0, goldCost, populationCost,
     turnsTotal, turnsRemaining:turnsTotal
   };
-  state.gold -= goldCost;
   city.constructionQueue.push(project);
+  city.productionOrder.push(id);
   cell.construction = { kind:'production', projectId:id, buildingId, cityId:city.id, turnsRemaining:turnsTotal, queued:city.constructionQueue.length > 1 };
   return { project };
 }
@@ -60,10 +64,26 @@ export function reorderConstructionProject(city, sourceId, targetId, after = fal
   return true;
 }
 
+export function reorderProductionProject(city, sourceId, targetId, after = false){
+  city.productionOrder = [...new Set([...(city.productionOrder || []), ...(city.constructionQueue || []).map(project => project.id), ...(city.unitQueue || []).map(project => project.id)])];
+  const from = city.productionOrder.indexOf(sourceId), to = city.productionOrder.indexOf(targetId);
+  if(from < 0 || to < 0 || from === to) return false;
+  const [id] = city.productionOrder.splice(from, 1);
+  const target = city.productionOrder.indexOf(targetId);
+  city.productionOrder.splice(target + (after ? 1 : 0), 0, id);
+  syncConstructionMarkers(city);
+  return true;
+}
+
 function syncConstructionMarkers(city){
   const output = Math.max(0, Number(city.perTurn?.production) || 0);
   let workAhead = 0;
-  city.constructionQueue.forEach((project, index) => {
+  const buildings = new Map((city.constructionQueue || []).map(project => [project.id, project]));
+  const units = new Map((city.unitQueue || []).map(project => [project.id, project]));
+  city.productionOrder = [...new Set([...(city.productionOrder || []), ...buildings.keys(), ...units.keys()])];
+  const ordered = city.productionOrder.map(id => buildings.get(id) || units.get(id)).filter(Boolean);
+  for(const project of [...buildings.values(), ...units.values()]) if(!ordered.includes(project)) ordered.push(project);
+  ordered.forEach(project => {
     const remainingWork = Math.max(0, project.productionCost - (Number(project.productionSpent) || 0));
     const turnsRemaining = remainingWork <= 0 ? 0 : output > 0
       ? Math.max(1, Math.ceil(Math.max(0, workAhead + remainingWork - city.production) / output))
@@ -71,7 +91,7 @@ function syncConstructionMarkers(city){
     project.turnsRemaining = Number.isFinite(turnsRemaining) ? turnsRemaining : 0;
     const cell = state.board.find(item => item.x === project.x && item.y === project.y);
     if(cell?.construction?.projectId === project.id){
-      cell.construction.queued = index > 0;
+      cell.construction.queued = workAhead > 0 || city.productionOrder[0] !== project.id;
       cell.construction.turnsRemaining = project.turnsRemaining;
       if(index === 0 && project.productionSpent < project.productionCost) delete cell.construction.waitingForPlacement;
     }

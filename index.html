@@ -7,6 +7,13 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="loadingOverlay" class="loading-overlay" role="status" aria-live="polite" hidden>
+  <div class="loading-card">
+    <div class="loading-title" id="loadingTitle">正在生成地圖…</div>
+    <div class="loading-bar"><div class="loading-fill" id="loadingFill"></div></div>
+    <div class="loading-detail"><span id="loadingStage">準備中</span><b id="loadingPct">0%</b></div>
+  </div>
+</div>
 <header class="topbar collapsed">
   <div class="brand"><div class="logo">C</div><div><h1>Card City <span style="color:var(--green)">/</span> <span data-version></span></h1></div></div>
   <div class="topbar-seed-note" id="mapSeedNote"></div>
@@ -45,15 +52,15 @@
   <button class="tab-btn" data-tab="culture">🏛️ 文化</button>
   <button class="tab-btn" data-tab="missions">📜 任務</button>
   <button class="tab-btn" data-tab="trade">🔒 交易</button>
-  <button class="tab-btn" data-tab="wonders">🏛️ 奇觀</button>
-  <button class="tab-btn" data-tab="achievements" style="margin-left: auto;">🏆 本局成就</button>
-  <button class="tab-btn" data-tab="encyclopedia">📖 卡牌圖鑑</button>
+  <button class="tab-btn" data-tab="victory" style="margin-left: auto;">🚀 勝利目標</button>
+  <button class="tab-btn" data-tab="achievements">🏆 本局成就</button>
+  <button class="tab-btn" data-tab="encyclopedia">📖 圖鑑</button>
 </nav>
 
 <div id="tab-city" class="tab-content active">
   <main class="layout">
     <section class="panel">
-      <div class="panel-head"><div><h2>城市棋盤</h2><p id="cityBoardHint">注意建造建築需要消耗金幣與對應人口！</p></div><div class="action-row"><button id="cycleBoardIndicatorBtn" class="subtle" type="button" aria-pressed="true" title="依序切換關閉、產出與人口標示">棋盤標示：產出</button><button id="cancelBtn" class="subtle">取消選牌 <kbd>Esc</kbd></button></div></div>
+      <div class="panel-head"><div><h2>城市棋盤</h2><p id="cityBoardHint">注意建造建築需要消耗金幣與對應人口！</p></div><div class="action-row"><span id="viewControls" class="view-controls" hidden></span><button id="cycleBoardIndicatorBtn" class="subtle" type="button" aria-pressed="true" title="依序切換關閉、產出與人口標示">棋盤標示：產出</button><button id="cancelBtn" class="subtle">取消選牌 <kbd>Esc</kbd></button></div></div>
       <div class="board-wrap"><div class="board" id="board" aria-label="城市棋盤"></div></div>
       <div class="legend"><span><i class="swatch" style="background:#527d58"></i>地形：平原</span><span><i class="swatch" style="background:#88764e"></i>丘陵</span><span><i class="swatch" style="background:#367e9b"></i>水域</span><span><i class="swatch" style="background:#7c8586"></i>山地</span><span>｜地貌圖示：🌱草原 🌲森林 🏜️沙漠 ❄️雪地 🌊水域 🌿濕地</span><span>｜藍色邊線：河流</span><span>｜彩色邊線：城市領地　虛線：未劃分土地</span></div>
 	  <div class="panel-head"><div><h2>城市紀錄</h2><p>最近發生的事件。</p></div></div>
@@ -90,15 +97,6 @@
     <section class="panel">
       <div class="panel-head"><div><h2>城市交易所</h2><p id="tradeTierHint">建造市場以開啟交易。</p></div><strong id="tradeTierLabel">🔒 尚未開放</strong></div>
       <div class="section-body" id="tradeContent"></div>
-    </section>
-  </main>
-</div>
-
-<div id="tab-wonders" class="tab-content">
-  <main class="layout" style="grid-template-columns: 1fr; max-width: 1000px;">
-    <section class="panel">
-      <div class="panel-head"><div><h2>奇觀</h2><p>解鎖後可投入大量金幣，在城市空地上進行多回合建造。每種奇觀每局限建一座。</p></div></div>
-      <div class="section-body" id="wondersContainer"></div>
     </section>
   </main>
 </div>
@@ -143,12 +141,21 @@
     <section class="panel">
       <div class="panel-head">
         <div>
-          <h2>卡牌圖鑑</h2>
-          <p>記載所有建築的詳細資料、解鎖條件與升級路線。</p>
+          <h2>圖鑑</h2>
+          <p>記載所有建築、奇觀與單位的詳細資料、解鎖條件與升級路線，可搜尋與分類檢視。</p>
         </div>
-        <strong id="encyclopediaBuildingCount" style="color:var(--gold); white-space:nowrap;">目前全遊戲內的建築：0 種</strong>
+        <strong id="encyclopediaBuildingCount" style="color:var(--gold); white-space:nowrap;">—</strong>
       </div>
       <div class="section-body" id="encyclopediaContainer"></div>
+    </section>
+  </main>
+</div>
+
+<div id="tab-victory" class="tab-content">
+  <main class="layout" style="grid-template-columns: 1fr; max-width: 1000px;">
+    <section class="panel">
+      <div class="panel-head"><div><h2>勝利目標</h2><p>遊戲沒有失敗；達成下列任一種勝利，遊戲就結束。</p></div></div>
+      <div class="section-body victory-grid" id="victoryContainer"></div>
     </section>
   </main>
 </div>
@@ -239,7 +246,7 @@
     <!-- 分頁內容 1：新手教學 -->
     <div id="noticeTabTutorial" class="notice-tab-content" style="max-height: 360px; overflow-y: auto; font-size: 13px; line-height: 1.6; color: var(--text);">
       <h3 style="color:var(--gold); margin-top:0;">歡迎來到 Card City 卡牌城市！</h3>
-      <p>用手牌建造城市、管理資源，並在 <b><span id="tutorialMaxTurns">--</span> 回合</b> 內累積足夠分數。<span id="tutorialScoreCheckpoints"></span>分數可點擊上方總分查看來源。</p>
+      <p>用手牌建造城市、管理資源，遊戲沒有失敗，目標是用下列任一種方式獲勝：<b>分數勝利</b>（玩到第 <span id="tutorialMaxTurns">--</span> 回合結束）、<b>科技勝利</b>（發射宇宙飛船）、<b>文化勝利</b>（集齊文化與奇觀並舉辦世界文化盛典）。詳情見「勝利目標」分頁；分數可點擊上方總分查看來源。</p>
 
       <h4 style="color:var(--green); margin:8px 0;">開始建造</h4>
       <ol>

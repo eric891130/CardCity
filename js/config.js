@@ -1,11 +1,33 @@
 // ===== 版本（集中管理）=====
 // VERSION      遊戲顯示版本，只需改這一處（標題、畫面左上角、頁尾都會自動更新）
 // 存檔不跨版本：存檔只有在 VERSION 與寫入時完全相同才讀得進來（見 save.js），所以不需要另外維護存檔格式版本。
-export const VERSION = '1.1.1';
+export const VERSION = '1.2.0';
 export const SAVE_KEY = 'cardCitySave';
 
-export const SIZE = 12;
-export const MAX_TURNS = 30;
+// 地圖邊長（格）。用 export let 讓其他模組讀到的永遠是目前這局的大小；只能透過 setMapSize 修改。
+export const MAP_SIZES = [12, 24, 50, 100];
+// 每一局固定使用的地圖大小（之後若要做自訂大小，只要在開局前呼叫 setMapSize）
+export const DEFAULT_MAP_SIZE = 100;
+export const LEGACY_MAP_SIZE = 12;   // 沒有記錄地圖大小的舊存檔
+export let SIZE = DEFAULT_MAP_SIZE;
+export function setMapSize(n){
+  SIZE = Number.isInteger(n) && n >= 4 && n <= 200 ? n : DEFAULT_MAP_SIZE;
+  return SIZE;
+}
+export const MAX_TURNS = 200;   // 撐到這一回合結束即為「分數勝利」
+
+// ===== 勝利條件 =====
+// 遊戲沒有失敗：三種勝利任一達成就結束（細節在 victory.js）。
+//   分數勝利  玩到最後一回合自動勝利
+//   科技勝利  解鎖 techId 並建成 launchBuildingId（宇宙飛船）後發射。科技樹還沒做到那裡：兩個欄位維持 null，這條路線就不會觸發
+//   文化勝利  解鎖文化樹的最終節點、建成全部奇觀，再花費文化點舉辦「世界文化盛典」
+export const VICTORY_TYPES = {
+  score:   { name: '分數勝利', icon: '🏆' },
+  tech:    { name: '科技勝利', icon: '🚀' },
+  culture: { name: '文化勝利', icon: '🎭' }
+};
+export const TECH_VICTORY = { techId: 'space_flight', launchBuildingId: 'spaceship' };
+export const CULTURE_VICTORY = { finalNodeId: 'tourism', festivalCost: 300 };
 export const HAND_LIMIT = 10;
 
 // 地形：描述地表形狀／水系；地貌：描述地表環境／覆蓋。
@@ -814,8 +836,87 @@ export const CARDS = {
       { type:'adjacentAura', target:'house', output:'culturePoints', amount:-1 }
     ]
   },
-  
- 
+
+  // ===== 擴充內容（第一批）=====
+  // 狩獵小屋：森林邊的早期糧食／金幣來源；森林越多越好，但同類太擠會搶獵場。
+  hunting_lodge: {
+    name:'狩獵小屋', emoji:'🏹', type:'生產', rarity:'common',
+    cost:{ gold:3, pop:1 }, upkeep:1,
+    landforms:['plain','hill'], biomes:['forest','snow','grassland'], preserveForest:true,
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'food', amount:2 },
+      { type:'points', output:'gold', amount:1 },
+      { type:'adjacentBiome', biome:'forest', output:'food', amount:1, cap:3 },
+      { type:'adjacentSame', output:'food', amount:-1, cap:2 }
+    ]
+  },
+  // 織坊：與牧場、農田形成產業鏈（羊毛、麻布）。
+  weaver: {
+    name:'織坊', emoji:'🧵', type:'工藝', rarity:'common',
+    cost:{ gold:4, pop:1 }, upkeep:1,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'gold', amount:2 },
+      { type:'points', output:'culturePoints', amount:1 },
+      { type:'adjacentBuilding', target:['pasture','farm'], output:'gold', amount:1, cap:3 }
+    ]
+  },
+  // 旅店：商旅落腳處，蓋在市場與住宅旁最賺。
+  inn: {
+    name:'旅店', emoji:'🍺', type:'商業', rarity:'rare',
+    cost:{ gold:5, pop:1 }, upkeep:1,
+    landforms:['plain','hill'], biomes:['grassland','forest','desert','snow','wetland'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'gold', amount:3 },
+      { type:'points', output:'culturePoints', amount:1 },
+      { type:'finalScore', output:'buildingScore', amount:1 },
+      { type:'adjacentBuilding', target:['house','market'], output:'gold', amount:1, cap:3 }
+    ]
+  },
+  // 博物館：收藏文化成果；半徑 2 內的圖書館、劇院、雕塑公園、紀念碑越多越好。
+  museum: {
+    name:'博物館', emoji:'🏺', type:'文化', rarity:'epic',
+    cost:{ gold:9, pop:1 }, upkeep:3,
+    landforms:['plain'], biomes:['grassland','forest','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'culturePoints', amount:5 },
+      { type:'points', output:'techPoints', amount:1 },
+      { type:'finalScore', output:'buildingScore', amount:3 },
+      { type:'radiusBuilding', radius:2, target:['library','theater','sculpture_garden','monument'], output:'culturePoints', amount:1, cap:3 }
+    ]
+  },
+
+  // 發射場：太空計畫的第一步；Lv.3 後可改造成宇宙飛船（科技勝利）。
+  launch_site: {
+    name:'發射場', emoji:'🛰️', type:'科技', rarity:'epic',
+    cost:{ gold:12, pop:2 }, upkeep:4,
+    landforms:['plain'], biomes:['grassland','desert','snow'],
+    upgradesTo:['spaceship'], upgradeCost:{ gold:120 },
+    effects:[
+      { type:'points', output:'techPoints', amount:6 },
+      { type:'finalScore', output:'buildingScore', amount:4 },
+      { type:'adjacentEmpty', output:'techPoints', amount:1, cap:3 },
+      { type:'radiusBuilding', radius:3, target:['observatory','university','academy'], output:'techPoints', amount:1, cap:3 }
+    ]
+  },
+  // 宇宙飛船：建成即發射，達成科技勝利（見 TECH_VICTORY）。
+  spaceship: {
+    name:'宇宙飛船', emoji:'🚀', type:'科技', rarity:'legendary',
+    cost:{ gold:120, pop:3 }, upkeep:8,
+    landforms:['plain'], biomes:['grassland','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'techPoints', amount:14 },
+      { type:'points', output:'culturePoints', amount:4 },
+      { type:'finalScore', output:'buildingScore', amount:10 },
+      { type:'onBuild', output:'techPoints', amount:30 }
+    ]
+  },
+
  //==========奇觀============//
   great_pyramid: {
     name:'大金字塔', emoji:'🔺', type:'奇觀', rarity:'wonder',
@@ -853,6 +954,60 @@ export const CARDS = {
       { type:'finalScore', output:'buildingScore', amount:14 },
       { type:'radiusBuilding', radius:4, target:['farm','orchard','greenhouse'], output:'food', amount:1, cap:5 },
       { type:'adjacentEmpty', output:'culturePoints', amount:1, cap:4 }
+    ]
+  },
+  // ===== 不同時代的奇觀（古代 → 現代）=====
+  great_wall: {
+    name:'萬里長城', emoji:'🧱', type:'奇觀', rarity:'wonder',
+    cost:{ gold:240, pop:0 }, upkeep:0, buildTurns:5,
+    landforms:['plain','hill','mountain'], biomes:['grassland','forest','desert','snow'], preserveForest:true,
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'gold', amount:6 },
+      { type:'points', output:'culturePoints', amount:4 },
+      { type:'finalScore', output:'buildingScore', amount:12 },
+      { type:'radiusBuilding', radius:4, target:['barracks','quarry','stoneworks'], output:'gold', amount:1, cap:5 },
+      { type:'adjacentLandform', landform:'mountain', output:'culturePoints', amount:1, cap:3 }
+    ]
+  },
+  notre_dame: {
+    name:'巴黎聖母院', emoji:'⛪', type:'奇觀', rarity:'wonder',
+    cost:{ gold:300, pop:0 }, upkeep:0, buildTurns:6,
+    landforms:['plain','hill'], biomes:['grassland','forest','snow'], requiresRiver:true, preserveForest:true,
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'faithPoints', amount:8 },
+      { type:'points', output:'culturePoints', amount:8 },
+      { type:'finalScore', output:'buildingScore', amount:16 },
+      { type:'radiusBuilding', radius:4, target:['Temple','cathedral','monastery'], output:'faithPoints', amount:1, cap:4 },
+      { type:'adjacentBuilding', target:'house', output:'culturePoints', amount:1, cap:4 }
+    ]
+  },
+  eiffel_tower: {
+    name:'艾菲爾鐵塔', emoji:'🗼', type:'奇觀', rarity:'wonder',
+    cost:{ gold:360, pop:0 }, upkeep:0, buildTurns:6,
+    landforms:['plain'], biomes:['grassland','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'gold', amount:10 },
+      { type:'points', output:'culturePoints', amount:8 },
+      { type:'points', output:'techPoints', amount:4 },
+      { type:'finalScore', output:'buildingScore', amount:18 },
+      { type:'radiusBuilding', radius:4, target:['inn','museum','railway_station'], output:'gold', amount:1, cap:5 },
+      { type:'adjacentEmpty', output:'culturePoints', amount:1, cap:4 }
+    ]
+  },
+  space_center: {
+    name:'太空中心', emoji:'🛰️', type:'奇觀', rarity:'wonder',
+    cost:{ gold:450, pop:0 }, upkeep:0, buildTurns:7,
+    landforms:['plain'], biomes:['grassland','desert','snow'],
+    upgradesTo:[],
+    effects:[
+      { type:'points', output:'techPoints', amount:16 },
+      { type:'points', output:'culturePoints', amount:6 },
+      { type:'finalScore', output:'buildingScore', amount:22 },
+      { type:'radiusBuilding', radius:5, target:['observatory','university','launch_site'], output:'techPoints', amount:2, cap:5 },
+      { type:'adjacentEmpty', output:'techPoints', amount:1, cap:3 }
     ]
   },
   town_center: {
@@ -893,18 +1048,20 @@ export const TECH_TREE = {
   // ---------- 第 1 層 ----------
   Breeding: {
     name: '畜牧技術', icon: '🐑', cost: 5, requires: ['farming'],
-    desc: '馴養牲畜並建立牧場。',
+    desc: '馴養牲畜並建立牧場；也學會在森林邊緣狩獵，解鎖狩獵小屋。',
     unlocked: false,
     effects: [
-      { type:'unlockBuilding', target:'pasture', mode:'addPool' }
+      { type:'unlockBuilding', target:'pasture', mode:'addPool' },
+      { type:'unlockBuilding', target:'hunting_lodge', mode:'addPool' }
     ]
   },
   ceramics: {
     name: '陶器工藝', icon: '🏺', cost: 5, requires: ['farming'],
-    desc: '解鎖陶坊，讓工藝品進入市場流通。',
+    desc: '解鎖陶坊與織坊，讓工藝品進入市場流通。',
     unlocked: false,
     effects: [
-      { type:'unlockBuilding', target:'pottery', mode:'addPool' }
+      { type:'unlockBuilding', target:'pottery', mode:'addPool' },
+      { type:'unlockBuilding', target:'weaver', mode:'addPool' }
     ]
   },
   irrigation: {
@@ -1005,12 +1162,13 @@ export const TECH_TREE = {
   // ---------- 第 5 層 ----------
   Shipping: {
     name: '航運技術', icon: '🚢', cost: 33, requires: ['fishing','iron_mining'],
-    desc: '鐵製工具與船釘造出遠洋船隻，拓展海上貿易：碼頭糧食產出更高，並解鎖港口與燈塔。',
+    desc: '鐵製工具與船釘造出遠洋船隻，拓展海上貿易：碼頭糧食產出更高，解鎖港口與燈塔，單位也能乘船穿越水域。',
     unlocked: false,
     effects: [
       { type:'unlockBuilding', target:'port', mode:'addPool' },
       { type:'unlockBuilding', target:'lighthouse', mode:'addPool' },
-      { type:'buildingBonus', target:'dock', output:'food', amount:1 }
+      { type:'buildingBonus', target:'dock', output:'food', amount:1 },
+      { type:'unitWaterCrossing' }
     ]
   },
   horticulture: {
@@ -1036,10 +1194,11 @@ export const TECH_TREE = {
   // ---------- 第 6 層 ----------
   fortification: {
     name: '城防工事', icon: '🛡️', cost: 40, requires: ['masonry','civic_commerce'],
-    desc: '建造守備隊以維護城市安全。',
+    desc: '建造守備隊以維護城市安全，並掌握修築萬里長城的工程技術。',
     unlocked: false,
     effects: [
-      { type:'unlockBuilding', target:'barracks', mode:'addPool' }
+      { type:'unlockBuilding', target:'barracks', mode:'addPool' },
+      { type:'unlockWonder', target:'great_wall' }
     ]
   },
   education: {
@@ -1183,8 +1342,93 @@ export const TECH_TREE = {
     desc: '電力讓工廠、學府與車站全天候運轉，研究與生產都更有效率。',
     unlocked: false,
     effects: [
+      { type:'unlockWonder', target:'eiffel_tower' },
       { type:'buildingBonus', target:['library','university','observatory'], output:'techPoints', amount:2 },
       { type:'buildingBonus', target:['factory','railway_station'], output:'gold', amount:2 }
+    ]
+  },
+  chemistry: {
+    name: '化學', icon: '⚗️', cost: 75, requires: ['sanitation','mechanization'],
+    desc: '染料、釉料與礦物處理的科學化，讓工藝與石材產業更有效率。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['glassworks','stoneworks','weaver'], output:'gold', amount:1 }
+    ]
+  },
+  refrigeration: {
+    name: '冷藏技術', icon: '🧊', cost: 75, requires: ['railway','sanitation'],
+    desc: '冷鏈保存與鐵路運輸，糧倉與溫室能儲存、產出更多糧食。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:'warehouse', output:'food', amount:2 },
+      { type:'buildingBonus', target:'greenhouse', output:'food', amount:1 }
+    ]
+  },
+  broadcasting: {
+    name: '無線廣播', icon: '📻', cost: 85, requires: ['electrification','chemistry'],
+    desc: '電波把音樂與新聞送進每個家庭，提升劇院、博物館與旅店的文化影響。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['theater','museum','inn'], output:'culturePoints', amount:1 }
+    ]
+  },
+  electronics: {
+    name: '電子學', icon: '🔌', cost: 85, requires: ['electrification','chemistry'],
+    desc: '真空管與電晶體讓電路小型化，學院與大學的研究效率大增。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['academy','university'], output:'techPoints', amount:2 }
+    ]
+  },
+  aviation: {
+    name: '航空', icon: '✈️', cost: 85, requires: ['electrification','refrigeration'],
+    desc: '飛機把貨物與旅客送往世界各地，運輸樞紐的收入大幅提高。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['railway_station','harbor','port'], output:'gold', amount:2 }
+    ]
+  },
+  computing: {
+    name: '電腦科學', icon: '💻', cost: 95, requires: ['electronics','broadcasting'],
+    desc: '程式與演算法讓資料處理自動化，圖書館、大學與印刷所成為資訊中心。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['library','university','printing_press'], output:'techPoints', amount:2 }
+    ]
+  },
+  materials_science: {
+    name: '材料科學', icon: '🧪', cost: 95, requires: ['chemistry','electronics'],
+    desc: '合金、複合材料與精密加工，工業建築的產出更高。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['factory','iron_mine','stoneworks'], output:'gold', amount:2 }
+    ]
+  },
+  rocketry: {
+    name: '火箭技術', icon: '🚀', cost: 95, requires: ['aviation','chemistry'],
+    desc: '液態燃料火箭突破大氣層，解鎖發射場。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'launch_site', mode:'addPool' },
+      { type:'buildingBonus', target:'observatory', output:'techPoints', amount:2 }
+    ]
+  },
+  satellites: {
+    name: '人造衛星', icon: '🛰️', cost: 105, requires: ['rocketry','computing'],
+    desc: '軌道上的衛星提供通訊與觀測，天文台與燈塔的效益更高，發射場產出提升。',
+    unlocked: false,
+    effects: [
+      { type:'unlockWonder', target:'space_center' },
+      { type:'buildingBonus', target:['observatory','lighthouse','launch_site'], output:'techPoints', amount:2 }
+    ]
+  },
+  space_flight: {
+    name: '太空飛行', icon: '🌌', cost: 120, requires: ['satellites','materials_science'],
+    desc: '載人太空船所需的一切技術都已就緒：Lv.3 的發射場可改造成宇宙飛船，發射升空即達成科技勝利。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'spaceship', mode:'upgradeOnly' },
+      { type:'buildingBonus', target:'launch_site', output:'buildingScore', amount:2 }
     ]
   },
 };
@@ -1219,6 +1463,16 @@ export const CULTURE_TREE = {
     ]
   },
 
+  folklore: {
+    name: '民俗傳說', icon: '📖', cost: 5, requires: ['tradition'],
+    desc: '口耳相傳的故事與節日，讓祠堂與住宅區更有人情味。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:'shrine', output:'culturePoints', amount:1 },
+      { type:'buildingBonus', target:'house', output:'culturePoints', amount:1 }
+    ]
+  },
+
   // ---------- 第 2 層 ----------
   arts: {
     name: '藝術', icon: '🎨', cost: 12, requires: ['settle'],
@@ -1231,10 +1485,12 @@ export const CULTURE_TREE = {
   },
   trading: {
     name: '貿易', icon: '🪙', cost: 12, requires: ['settle'],
-    desc: '以物易物與定期市集連結聚落，促進專業分工。',
+    desc: '以物易物與定期市集連結聚落，促進專業分工；商旅往來也催生了旅店。',
     unlocked: false,
     effects: [
-      { type:'unlockBuilding', target:'market', mode:'addPool' }
+      { type:'unlockBuilding', target:'market', mode:'addPool' },
+      { type:'unlockBuilding', target:'inn', mode:'addPool' },
+      { type:'unlockUnit', target:'merchant' }
     ]
   },
   religion: {
@@ -1433,7 +1689,103 @@ export const CULTURE_TREE = {
     unlocked: false,
     effects: [
       { type:'unlockBuilding', target:'cathedral', mode:'upgradeOnly' },
+      { type:'unlockWonder', target:'notre_dame' },
       { type:'buildingBonus', target:['Temple','cathedral'], output:'buildingScore', amount:1 }
+    ]
+  },
+  opera: {
+    name: '歌劇傳統', icon: '🎼', cost: 61, requires: ['public_art'],
+    desc: '把音樂、戲劇與舞台融為一體，提升劇院與競技場的文化產出。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['theater','colosseum'], output:'culturePoints', amount:1 }
+    ]
+  },
+  curation: {
+    name: '典藏制度', icon: '🖼️', cost: 68, requires: ['public_education','gothic_architecture'],
+    desc: '系統性地收藏、整理與展示文物，解鎖博物館。',
+    unlocked: false,
+    effects: [
+      { type:'unlockBuilding', target:'museum', mode:'addPool' },
+      { type:'buildingBonus', target:'museum', output:'buildingScore', amount:1 }
+    ]
+  },
+  tourism: {
+    name: '觀光產業', icon: '🧳', cost: 75, requires: ['curation'],
+    desc: '文化景點吸引遠方的旅人，博物館與旅店帶來可觀的金幣。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['museum','inn'], output:'gold', amount:2 }
+    ]
+  },
+  enlightenment: {
+    name: '啟蒙運動', icon: '💡', cost: 68, requires: ['public_education','opera'],
+    desc: '理性與科學精神改變社會，圖書館與大學的文化影響力擴大。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['library','university'], output:'culturePoints', amount:2 },
+      { type:'buildingBonus', target:['library','university'], output:'buildingScore', amount:1 }
+    ]
+  },
+  mass_media: {
+    name: '大眾傳媒', icon: '📰', cost: 75, requires: ['enlightenment','curation'],
+    desc: '報紙與出版把文化傳到每一個人手中，劇院與博物館更受歡迎。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['theater','museum','printing_press'], output:'culturePoints', amount:2 }
+    ]
+  },
+  cinema: {
+    name: '電影藝術', icon: '🎬', cost: 85, requires: ['mass_media','tourism'],
+    desc: '光影敘事成為全民娛樂，劇院、競技場與旅店都跟著熱鬧。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['theater','colosseum','inn'], output:'culturePoints', amount:2 },
+      { type:'buildingBonus', target:['theater','colosseum'], output:'buildingScore', amount:1 }
+    ]
+  },
+  globalization: {
+    name: '全球化', icon: '🌐', cost: 95, requires: ['cinema','tourism'],
+    desc: '貿易與文化跨越國界，港口、商務中心與銀行成為世界網絡的節點。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['harbor','business_center','bank'], output:'gold', amount:2 },
+      { type:'buildingBonus', target:['harbor','business_center','bank'], output:'culturePoints', amount:1 }
+    ]
+  },
+  digital_culture: {
+    name: '數位文化', icon: '📱', cost: 95, requires: ['cinema'],
+    desc: '網路讓創作與社群無遠弗屆，博物館與大學的文化與分數再上一層。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['museum','university'], output:'culturePoints', amount:2 },
+      { type:'buildingBonus', target:['museum','university'], output:'buildingScore', amount:1 }
+    ]
+  },
+  romanticism: {
+    name: '浪漫主義', icon: '🌹', cost: 87, requires: ['opera'],
+    desc: '強調情感與自然之美的藝術潮流，公園與雕塑公園成為市民的心靈歸宿。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['park','sculpture_garden'], output:'culturePoints', amount:1 },
+      { type:'buildingBonus', target:['park','sculpture_garden'], output:'buildingScore', amount:1 }
+    ]
+  },
+  urban_culture: {
+    name: '都市文化', icon: '🏙️', cost: 103, requires: ['enlightenment'],
+    desc: '咖啡館、沙龍與商會讓城市成為交流的舞台，行會、商務與法院的文化產出提高。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['guild_hall','business_center','courthouse'], output:'culturePoints', amount:2 }
+    ]
+  },
+  cultural_heritage: {
+    name: '文化遺產', icon: '🏺', cost: 120, requires: ['tourism','urban_culture'],
+    desc: '把歷史地標與傳統妥善保存下來，紀念碑、大教堂與節慶廣場成為世代共享的資產。',
+    unlocked: false,
+    effects: [
+      { type:'buildingBonus', target:['monument','cathedral','festival'], output:'culturePoints', amount:1 },
+      { type:'buildingBonus', target:['monument','cathedral','festival'], output:'buildingScore', amount:2 }
     ]
   },
 };
@@ -1517,10 +1869,3 @@ export const EVENT_POOL = [
   { id: 'storm', title: '暴風雨', desc: '強風吹襲城市，修繕設施花費了 8 金幣。', effect: (s) => { s.gold = Math.max(0, s.gold - 8); } }
 ];
 
-// ===== 遊戲失敗門檻設定 =====
-// 每 10 回合檢查一次中期分數；最終回合不作為中期淘汰門檻。
-export function getRequiredScoreForTurn(turn) {
-  if (!Number.isInteger(turn) || turn <= 0 || turn >= MAX_TURNS || turn % 10 !== 0) return null;
-  if (turn <= 20) return 20 * turn - 100;
-  return 500 + (turn - 20) * 15;
-}

@@ -1,15 +1,17 @@
 import { state, setState, soundEnabled, setSoundEnabled, playSound, message } from './state.js';
-import { HAND_LIMIT, LANDFORM_NAMES, BIOME_NAMES, CARDS, OUTPUTS, BASE_PER_TURN, TECH_TREE, CULTURE_TREE, MISSION_POOL, EVENT_POOL, cardPool, MAX_TURNS, VERSION, RARITY_CONFIG, updateDynamicTreeCosts} from './config.js';
-import { rand, calculate, terrainMap, createGameState, availableCardPool, shuffle, drawFromDeck, makeShop, rebuildShop, makeCardOffers, refreshCardShop, calculateTotalScore, getNextMilestone, getScoreBreakdown, getRandomMissions, endTurn, placeCard, placeWonder, foundCity, demolishCell, previewPlacement, upgradeInspectedBuilding, upgradeTownCenter, queueBuildingConstruction, reorderCityConstruction, changeBuildingWorkers, addLog } from './game.js';
+import { HAND_LIMIT, LANDFORM_NAMES, BIOME_NAMES, CARDS, OUTPUTS, BASE_PER_TURN, TECH_TREE, CULTURE_TREE, MISSION_POOL, EVENT_POOL, cardPool, MAX_TURNS, VERSION, RARITY_CONFIG, updateDynamicTreeCosts, setMapSize, DEFAULT_MAP_SIZE} from './config.js';
+import { rand, calculate, terrainMap, terrainMapAsync, createGameState, availableCardPool, shuffle, drawFromDeck, makeShop, rebuildShop, makeCardOffers, refreshCardShop, calculateTotalScore, getScoreBreakdown, getRandomMissions, endTurn, placeCard, foundCity, demolishCell, previewPlacement, upgradeInspectedBuilding, upgradeTownCenter, queueBuildingConstruction, reorderCityProduction, queueCityUnit, moveSelectedUnitTo, changeBuildingWorkers, addLog } from './game.js';
 import { countBuilding, uniqueBuildingTypes } from './board.js';
 import { activeCity, getCities, pickEventCity, cityOfCell, setActiveCity } from './cities.js';
-import { renderBoard, renderHand, renderShop, renderMissions, renderWonders, updateAllTabNotifications, renderLog, renderBuildingInfo, renderProductionPanel, buildPlacementTip, setCellTip, moveCellTip, hideCellTip, renderEncyclopedia, } from './render.js';
+import { panView, zoomView, renderBoard, renderHand, renderShop, renderMissions, focusProductionItem, updateAllTabNotifications, renderLog, renderBuildingInfo, renderProductionPanel, buildPlacementTip, setCellTip, moveCellTip, hideCellTip, renderEncyclopedia, resetEncyclopediaFilters, } from './render.js';
 import { TREES, renderTree, openTreeModal, closeTreeModal, unlockSelectedNode } from './trees.js';
 import { writeSave, readSave, applySave } from './save.js';
 import { initKeyboard, SHORTCUT_LIST } from './keys.js';
 import { validateCards } from './validate.js';
 import { describeCard } from './effects.js';
 import { randomSeed, parseSeed } from './mapgen.js';
+import { UNIT_TYPES, setMerchantMode } from './units.js';
+import { renderVictoryTab, holdCultureFestival, victoryTitle, victoryText } from './victory.js';
 import { updateAchievements, renderAchievements } from './achievements.js';
 
 const $ = id => document.getElementById(id);
@@ -17,11 +19,6 @@ const configProblems = validateCards();
 const initialTechs = Object.keys(TECH_TREE).filter(id => TECH_TREE[id].unlocked);
 const initialCultures = Object.keys(CULTURE_TREE).filter(id => CULTURE_TREE[id].unlocked);
 $('tutorialMaxTurns').textContent = MAX_TURNS;
-const scoreCheckpoints = [];
-for(let turn = 10; turn < MAX_TURNS; turn += 10) scoreCheckpoints.push(turn);
-$('tutorialScoreCheckpoints').textContent = scoreCheckpoints.length
-  ? `第 ${scoreCheckpoints.join('、')} 回合結束時也會檢查分數門檻；`
-  : '本局沒有中途分數門檻；';
 
 // ===== 畫面更新 =====
 // render() 只更新「頂部統計列」與「目前所在的分頁」；其他分頁在切換過去時才會繪製。
@@ -58,9 +55,9 @@ function render(){
     case 'culture': renderTree('culture', id => openTreeModal('culture', id)); break;
     case 'missions': renderMissions(claimMission); break;
 	case 'trade': renderTradeTab(); break;
-	case 'wonders': renderWonders(onWonderSelected); break;
 	case 'encyclopedia': renderEncyclopedia(); break;
 	case 'achievements': renderAchievements(); break;
+	case 'victory': renderVictoryTab(); break;
   }
 }
 
@@ -72,7 +69,7 @@ function renderStats(){
     const tier = tradeTier();
     tradeBtn.textContent = tier === 0 ? '🔒 交易' : tier === 1 ? '🏪 交易' : tier === 2 ? '🏢 交易' : '📈 交易';
   }
-  $('turnStat').textContent = `${state.turn} / ${MAX_TURNS}`;
+  $('turnStat').textContent = `${Math.min(state.turn, MAX_TURNS)} / ${MAX_TURNS}`;
   $('phaseStat').textContent = state.gameOver ? '遊戲結束' : '建設階段';
   $('goldStat').textContent = `${state.gold} (${state.perTurn.gold >= 0 ? '+' : ''}${state.perTurn.gold})`;
 
@@ -100,41 +97,31 @@ function renderStats(){
   const totalScore = calculateTotalScore();
   $('scoreStat').textContent = totalScore;
 
-  const milestone = getNextMilestone();
   const hintEl = $('scoreTargetHint');
   if (hintEl) {
-    if (milestone) {
-      if (milestone.remaining > 0) {
-        hintEl.textContent = `第 ${milestone.turn} 回合需 ${milestone.targetScore}★ (還差 ${milestone.remaining}★)`;
-        hintEl.style.color = 'var(--orange)';
-      } else {
-        hintEl.textContent = `第 ${milestone.turn} 回合門檻達標！(${milestone.targetScore}★)`;
-        hintEl.style.color = 'var(--green)';
-      }
-    } else {
-      hintEl.textContent = '已達成所有階段目標！';
-      hintEl.style.color = 'var(--green)';
-    }
+    hintEl.textContent = state.gameOver ? '遊戲已結束' : `分數勝利：還剩 ${Math.max(0, MAX_TURNS - state.turn + 1)} 回合`;
+    hintEl.style.color = '';
   }
 }
 
+
 function renderCityTab(){
   const boardHint = $('cityBoardHint');
-  if(boardHint) boardHint.textContent = state.selectedWonder
-    ? `已選擇 ${CARDS[state.selectedWonder]?.name || '奇觀'}：點擊符合地形限制的空地開始施工。`
-    : '城鎮中心等級決定城市範圍：Lv.1／2／3 分別為半徑 1／2／3 格；虛線區可建立新城市。';
-  renderBoard(onBoardCellClick, onCellPointer, onCellLeave, boardIndicatorMode);
+  if(boardHint) boardHint.textContent = state.selectedUnitId
+      ? '已選取單位：點擊棋盤格設定目的地；開拓者抵達未劃分的合適空地後，可在右側建立新城市。'
+      : '城鎮中心等級決定城市範圍：Lv.1／2／3 分別為半徑 1／2／3 格；訓練開拓者後可派往未劃分土地建立新城市。';
+  renderBoard(onBoardCellClick, onCellPointer, onCellLeave, boardIndicatorMode, onBoardCellContextMenu);
   renderShop(onShopBuy, render);
   renderLog();
   renderBuildingInfo(onRenovationClick, onDemolishClick, isDemolishArmed(), onFoundCity, onTownCenterUpgradeClick, delta => {
     const cell = selectedBuildingCell();
     if(changeBuildingWorkers(cell, delta)) render();
   });
-  renderProductionPanel(onQueueConstruction, onReorderConstruction);
+  renderProductionPanel(onQueueConstruction, onReorderConstruction, onQueueSettler);
 
   $('refreshShopBtn').disabled = state.gold < 2 || state.gameOver;
   $('endTurnBtn').disabled = state.gameOver;
-  $('cancelBtn').disabled = !state.selected && !state.selectedWonder;
+  $('cancelBtn').disabled = !state.selected && !state.selectedUnitId && !state.inspectedCell;
 }
 
 function tradeTier(){
@@ -201,79 +188,132 @@ function renderStockChart(history){
   return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="歷史股價走勢圖" style="width:100%;max-width:${width}px;height:auto;background:#101820;border:1px solid var(--line);border-radius:8px"><polyline points="${points}" fill="none" stroke="var(--gold)" stroke-width="3"/><text x="${pad}" y="15" fill="var(--muted)" font-size="11">${max} ◈</text><text x="${pad}" y="${height-4}" fill="var(--muted)" font-size="11">${min} ◈</text></svg>`;
 }
 
-function onBoardCellClick(c){
+function onBoardCellClick(c, event){
   clearPendingDemolish();
-  const owner = cityOfCell(c);
-  if(owner) setActiveCity(owner.id);
-  if(state.selectedWonder){
-    if(placeWonder(state.selectedWonder, c)) render();
-    else render();
+
+  const unitMarker = event?.target?.closest?.('.unit-marker');
+
+  // 點擊單位：再次點擊同一個單位即可取消選取
+  if(unitMarker){
+    const unit = (state.units || []).find(item => item.id === unitMarker.dataset.unitId);
+    if(unit){
+      if(state.selectedUnitId === unit.id){
+        state.selectedUnitId = null;
+        state.inspectedCell = null;
+        render();
+        message('已取消選取單位。');
+        return;
+      }
+
+      state.selectedUnitId = unit.id;
+      state.selected = null;
+
+      const city = getCities().find(item => item.id === unit.cityId);
+      if(city) setActiveCity(city.id);
+
+      state.inspectedCell = { x:unit.x, y:unit.y };
+      render();
+      message(`已選取${UNIT_TYPES[unit.type]?.name || '單位'}。點擊棋盤格設定目的地。`);
+    }
     return;
   }
-  // 已選同類建築卡並點到原建築格，即使用該卡升級；空格照常建造。
+
+  if(state.selectedUnitId && !(state.units || []).some(item => item.id === state.selectedUnitId)){
+    state.selectedUnitId = null;
+  }
+
+  // 點擊其他棋盤格時，解除單位選取
+  if(state.selectedUnitId){
+    state.selectedUnitId = null;
+  }
+
+  const owner = cityOfCell(c);
+  if(owner) setActiveCity(owner.id);
+
+
+  // 已選同類建築卡並點到原建築格，即使用該卡升級
   if(state.selected){
     let card = state.hand.find(h => h.id === state.selected);
+
     if(card && c.building === card.type){
       state.inspectedCell = {x:c.x, y:c.y};
       placeCard(card, c);
       render();
       return;
     }
+
     if(card && !c.building){
       if(placeCard(card, c)) render();
       return;
     }
   }
 
-  state.inspectedCell = {x: c.x, y: c.y};
+  // 再次點擊相同格子即可取消選取
+  if(state.inspectedCell &&
+    state.inspectedCell.x === c.x &&
+    state.inspectedCell.y === c.y){
+
+    state.inspectedCell = null;
+    render();
+    message('已取消選取格子。');
+    return;
+  }
+
+  state.inspectedCell = {x:c.x, y:c.y};
+
   if(c.building){
     let d = CARDS[c.building];
     message(`已選取 ${d.emoji} ${d.name} (Lv.${c.level||1})。升級請打出同類建築卡至此格；任意等級可在右側選擇改造。`);
   } else if(c.construction){
     const buildingId = c.construction.wonderId || c.construction.buildingId;
     const structure = CARDS[buildingId];
+
     message(c.construction.kind === 'production'
       ? `${structure?.name || '建築'}${c.construction.queued ? '在建設佇列中等待' : '正在施工'}，還需 ${c.construction.turnsRemaining} 回合完成。`
       : `${structure.name}正在施工，還需 ${c.construction.turnsRemaining} 回合完成。`);
   } else {
     let terrainName = LANDFORM_NAMES[c.landform];
     let biomeName = BIOME_NAMES[c.biome];
-    const owner = cityOfCell(c);
+
     message(owner
       ? `已選取 ${terrainName}・${biomeName} (座標 ${c.x}, ${c.y}，${owner.name})｜選擇手牌後可在此建造。`
       : `已選取 ${terrainName}・${biomeName} (座標 ${c.x}, ${c.y})｜此地尚未納入城市，只有城鎮中心可在此建造。`);
   }
+
   render();
+}
+
+function onBoardCellContextMenu(cell, event){
+  event.preventDefault();
+  if(!state.selectedUnitId) return;
+  const unit = (state.units || []).find(item => item.id === state.selectedUnitId);
+  if(!unit) return;
+  const result = moveSelectedUnitTo(unit.id, cell);
+  state.inspectedCell = { x:unit.x, y:unit.y };
+  render();
+  if(result?.error) message(result.error, true);
+  else if(result && !result.events?.length) message(result.arrived ? '單位已抵達目的地。' : `單位已移動 ${result.moved} 格；將在後續回合繼續前往。`);
 }
 
 function onQueueConstruction(buildingId, cell){
   if(queueBuildingConstruction(buildingId, cell)) render();
 }
 
+function onQueueSettler(unitType){
+  if(queueCityUnit(unitType, activeCity())) render();
+}
+
 function onReorderConstruction(sourceId, targetId, after){
-  if(reorderCityConstruction(activeCity(), sourceId, targetId, after)) render();
+  if(reorderCityProduction(activeCity(), sourceId, targetId, after)) render();
 }
 
 function onHandCardClick(card){
   clearPendingDemolish();
-  state.selectedWonder = null;
+  state.selectedUnitId = null;
   state.selected = state.selected === card.id ? null : card.id;
   render();
   let d = CARDS[card.type];
   message(state.selected ? `已選擇 ${d.name}，點擊空格建造；若棋盤已有同類建築，點擊原格可升級。` : '已取消選牌。');
-}
-
-function onWonderSelected(wonderId){
-  if(state.gameOver) return;
-  state.selectedWonder = state.selectedWonder === wonderId ? null : wonderId;
-  state.selected = null;
-  if(state.selectedWonder){
-    switchTab('city');
-    message(`已選擇 ${CARDS[wonderId].name}。點擊城市中的空地開始建造。`);
-  } else {
-    render();
-    message('已取消奇觀選擇。');
-  }
 }
 
 function onDiscardHandCard(card){
@@ -515,7 +555,7 @@ function onRenovationClick(targetChoiceId){
 function onFoundCity(){
   const inspected = state.inspectedCell;
   const cell = inspected && state.board.find(item => item.x === inspected.x && item.y === inspected.y);
-  if(foundCity(cell)) render();
+  if(foundCity(cell, state.selectedUnitId)) render();
 }
 
 function onTownCenterUpgradeClick(){
@@ -554,16 +594,45 @@ function onShopBuy(i, item){
 
 // 網址加上 ?seed=123456 可以重現同一張地圖（只對載入頁面後的第一局有效，之後重新開始會換新地圖）
 let pendingUrlSeed = typeof location !== 'undefined' ? parseSeed(new URLSearchParams(location.search).get('seed')) : null;
-function startGame(){
+// 載入進度條：地圖生成分段進行，每段之間讓畫面更新
+function showLoading(title){ const o = $('loadingOverlay'); $('loadingTitle').textContent = title; setLoading(0, '準備中'); o.hidden = false; }
+function setLoading(fraction, stage){
+  const pct = Math.round(Math.max(0, Math.min(1, fraction)) * 100);
+  $('loadingFill').style.width = pct + '%';
+  $('loadingPct').textContent = pct + '%';
+  if(stage) $('loadingStage').textContent = stage;
+}
+function hideLoading(){ $('loadingOverlay').hidden = true; }
+const nextFrame = () => new Promise(resolve => setTimeout(resolve, 0));
+
+let starting = false;
+async function startGame(){
+  if(starting) return;
   if(configProblems.length){
     console.error(`設定有 ${configProblems.length} 個問題：\n` + configProblems.join('\n'));
     message(`⚠ 設定有 ${configProblems.length} 個問題，已暫停開始遊戲；請按 F12 查看主控台。`, true);
     return;
   }
-
-  const mapSeed = pendingUrlSeed ?? randomSeed();
-  pendingUrlSeed = null;
-  const startingBoard = terrainMap(mapSeed);
+  starting = true;
+  try {
+    showLoading('正在生成地圖…');
+    await nextFrame();
+    const mapSeed = pendingUrlSeed ?? randomSeed();
+    pendingUrlSeed = null;
+    setMapSize(DEFAULT_MAP_SIZE);   // 目前每局固定同一種大小
+    // 地圖生成占進度條前 90%，其餘是建立遊戲與繪製畫面
+    const startingBoard = await terrainMapAsync(mapSeed, (f, stage) => setLoading(f * 0.9, `${stage}…`));
+    setLoading(0.92, '建立城市與牌組…');
+    await nextFrame();
+    beginGame(startingBoard, mapSeed);
+    setLoading(1, '完成');
+    await nextFrame();
+  } finally {
+    hideLoading();
+    starting = false;
+  }
+}
+function beginGame(startingBoard, mapSeed){
   setState(createGameState({ board: startingBoard, mapSeed, unlockedTechs: initialTechs, unlockedCultures: initialCultures }));
 
   for(let id in TECH_TREE){ TECH_TREE[id].unlocked = initialTechs.includes(id);}
@@ -646,10 +715,8 @@ function loadGame() {
 }
 
 // Event Bindings
-$('endTurnBtn').addEventListener('click', () => {
-  clearPendingDemolish();
-  endTurn();
-  if(state.gameOver) {
+// 遊戲結束（三種勝利之一）時顯示的結算視窗
+function showGameEnd(){
     const totalScore = calculateTotalScore();
     const breakdown = getScoreBreakdown();
     
@@ -672,20 +739,33 @@ $('endTurnBtn').addEventListener('click', () => {
     $('modalRestart').style.display = 'inline-block';
     $('modalClose').textContent = '返回城市';
 
-    if (state.failReason) {
-      $('modalTitle').textContent = '💀 遊戲失敗';
-      // 使用 innerHTML 來支援分行與美化排版
-      $('modalText').innerHTML = `<p style="margin:0 0 10px 0;">${state.failReason}</p>` + breakdownHtml;
-    } else {
-      $('modalTitle').textContent = '🎉 城市建設圓滿成功！';
-      $('modalText').innerHTML = `<p style="margin:0 0 10px 0;">你成功帶領城市撐過了 ${MAX_TURNS} 回合的挑戰！</p>` + breakdownHtml;
-    }
+    $('modalTitle').textContent = victoryTitle(state.victory);
+    $('modalText').innerHTML = `<p style="margin:0 0 10px 0;">${victoryText(state.victory)}</p>` + breakdownHtml;
     
     $('modalBackdrop').classList.add('show');
-  } else {
-    checkRandomEvent(); // 檢查隨機事件
-  }
+}
+
+$('endTurnBtn').addEventListener('click', () => {
+  clearPendingDemolish();
+  endTurn();
+  if(state.gameOver) showGameEnd();
+  else checkRandomEvent(); // 檢查隨機事件
   render();
+});
+
+// 勝利目標分頁：文化勝利的「舉辦世界文化盛典」
+$('victoryContainer').addEventListener('click', event => {
+  if(!event.target.closest('#cultureFestivalBtn')) return;
+  if(holdCultureFestival()){ playSound('win'); render(); showGameEnd(); }
+});
+
+// 商人：切換「賺金幣 / 運糧食」
+$('buildingInfoContent').addEventListener('click', event => {
+  const button = event.target.closest('[data-merchant-mode]');
+  if(!button || !state.selectedUnitId) return;
+  const result = setMerchantMode(state.selectedUnitId, button.dataset.merchantMode);
+  if(result.error) message(result.error, true);
+  else render();
 });
 
 $('drawBtn').addEventListener('click', () => {
@@ -752,9 +832,10 @@ $('refreshShopBtn').addEventListener('click', () => {
 
 $('cancelBtn').addEventListener('click', () => {
   state.selected = null;
-  state.selectedWonder = null;
+  state.selectedUnitId = null;
+  state.inspectedCell = null;
   render();
-  message('已取消選牌。');
+  message('已取消目前選取。');
 });
 
 $('cycleBoardIndicatorBtn').addEventListener('click', event => {
@@ -933,6 +1014,7 @@ document.addEventListener('navigate-to-encyclopedia-card', event => {
   if (!target) return;
   closeTreeModal('tech');
   closeTreeModal('culture');
+  resetEncyclopediaFilters();
   switchTab('encyclopedia');
   requestAnimationFrame(() => highlightAndScroll($(`encyclopedia-card-${target}`)));
 });
@@ -952,8 +1034,9 @@ document.addEventListener('navigate-to-wonder', event => {
   if (!target || !CARDS[target] || CARDS[target].rarity !== 'wonder') return;
   closeTreeModal('tech');
   closeTreeModal('culture');
-  switchTab('wonders');
-  requestAnimationFrame(() => highlightAndScroll($(`wonder-card-${target}`)));
+  focusProductionItem(target);
+  switchTab('city');
+  requestAnimationFrame(() => highlightAndScroll($('productionPanel')));
 });
 
 document.addEventListener('click', event => {
@@ -1005,11 +1088,13 @@ function pressBuildingButton(id, blockedMsg){
 }
 
 initKeyboard({
-  isModalOpen: () => MODALS.some(([b]) => isShown(b)),
+  isModalOpen: () => !$('loadingOverlay').hidden || MODALS.some(([b]) => isShown(b)),
   isHelpOpen: () => isShown('shortcutModalBackdrop'),
   closeModal: () => { const m = MODALS.find(([b]) => isShown(b)); if(m) $(m[1]).click(); },
   toggleHelp: () => $('shortcutModalBackdrop').classList.add('show'),
   tab: switchTab,
+  pan: (dx, dy) => { if(currentTab !== 'city') return false; panView(dx, dy); return true; },
+  zoom: delta => { if(currentTab !== 'city') return false; zoomView(delta); return true; },
   selectSlot: (i) => {
     if(currentTab !== 'city') return;
     const card = state.hand[i];
@@ -1022,7 +1107,7 @@ initKeyboard({
   demolish: () => pressBuildingButton('demolishBuildingBtn', '遊戲已結束，無法拆除。'),
   escape: () => {
     if(pendingDemolish){ clearPendingDemolish(); render(); message('已取消拆除。'); return; }
-    if(state.selectedWonder){ state.selectedWonder = null; render(); message('已取消奇觀選擇。'); return; }
+    if(state.selectedUnitId){ state.selectedUnitId = null; state.inspectedCell = null; render(); message('已取消選取單位。'); return;}
     if(state.selected){ state.selected = null; render(); message('已取消選牌。'); return; }
     if(state.inspectedCell){ state.inspectedCell = null; render(); message('已取消選取格子。'); }
   }

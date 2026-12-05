@@ -29,14 +29,18 @@ export const MAP_CONFIG = {
     hill: ['forest', 'grassland', 'snow', 'desert', 'wetland'],
     plain: ['grassland', 'forest', 'desert', 'snow', 'wetland']
   },
-  // 河流
-  river: { minTotal: Math.ceil(SIZE * 1.5), maxTotal: SIZE * 3 + 4, maxRivers: 4, minLength: 5, sourceSpacing: 3, gateMin: Math.ceil(SIZE * 1.3), edgePenalty: 0.35, lakeBonus: 0.2 },
-  // 品質檢查
-  gate: { maxLakes: 3, minLargestLake: 5, minFarmFood: 3, maxClash: 4, minCellsPerCard: 4, minStartRoom: 9 },
+  // 河流與品質檢查的數量會隨地圖大小放大（12×12 的數值維持原樣；較大的地圖依邊長 / 面積比例放大）
+  get river() {
+    const m = Math.max(1, SIZE / 12);
+    return { minTotal: Math.ceil(SIZE * 1.5 * m), maxTotal: Math.round((SIZE * 3 + 4) * m), maxRivers: Math.round(4 * m), minLength: 5, sourceSpacing: 3, gateMin: Math.ceil(SIZE * 1.3 * m), edgePenalty: 0.35, lakeBonus: 0.2 };
+  },
+  get gate() {
+    const k = Math.max(1, (SIZE / 12) ** 2);
+    return { maxLakes: 3, minLargestLake: 5, minFarmFood: 3, maxClash: Math.ceil(4 * k), minCellsPerCard: 4, minStartRoom: 9 };
+  },
   maxAttempts: 40
 };
 
-const TOTAL = SIZE * SIZE;
 const idx = (x, y) => y * SIZE + x;
 const inBoard = (x, y) => x >= 0 && y >= 0 && x < SIZE && y < SIZE;
 
@@ -72,7 +76,7 @@ function neighbors4(x, y) {
   return [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]].filter(([a, b]) => inBoard(a, b)).map(([a, b]) => idx(a, b));
 }
 function blur(h) {
-  const out = new Array(TOTAL);
+  const out = new Array((SIZE * SIZE));
   for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
     const ns = [idx(x, y), ...neighbors8(x, y)];
     out[idx(x, y)] = ns.reduce((s, i) => s + h[i], 0) / ns.length;
@@ -82,7 +86,7 @@ function blur(h) {
 // 低頻率的大範圍起伏（雙線性內插）
 function coarseField(rng, pts = 5) {
   const g = Array.from({ length: pts * pts }, () => rng());
-  const out = new Array(TOTAL);
+  const out = new Array((SIZE * SIZE));
   for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
     const fx = (x + 0.5) / SIZE * (pts - 1), fy = (y + 0.5) / SIZE * (pts - 1);
     const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(x0 + 1, pts - 1), y1 = Math.min(y0 + 1, pts - 1);
@@ -105,16 +109,16 @@ const cellAt = (map, x, y) => map[idx(x, y)];
 
 // ---------- 1. 高度場 → 地形 ----------
 function buildLandforms(rng) {
-  const coarse = coarseField(rng, 5);
-  let fine = Array.from({ length: TOTAL }, () => rng());
+  const coarse = coarseField(rng, Math.max(5, Math.round(SIZE / 8) + 3));   // 12×12 為 5×5 個控制點，地圖越大越多
+  let fine = Array.from({ length: (SIZE * SIZE) }, () => rng());
   for (let k = 0; k < 3; k++) fine = blur(fine);
   const nc = rankNormalize(coarse), nf = rankNormalize(fine);
   const raw = nc.map((v, i) => 0.6 * v + 0.4 * nf[i]);
   const height = rankNormalize(raw);                      // 0 = 最低、1 = 最高
-  const water = Math.max(2, Math.round(TOTAL * MAP_CONFIG.waterShare));
-  const mountain = Math.round(TOTAL * MAP_CONFIG.mountainShare);
-  const hill = Math.round(TOTAL * MAP_CONFIG.hillShare);
-  const landform = new Array(TOTAL).fill('plain');
+  const water = Math.max(2, Math.round((SIZE * SIZE) * MAP_CONFIG.waterShare));
+  const mountain = Math.round((SIZE * SIZE) * MAP_CONFIG.mountainShare);
+  const hill = Math.round((SIZE * SIZE) * MAP_CONFIG.hillShare);
+  const landform = new Array((SIZE * SIZE)).fill('plain');
   // 水域：從最低的格子開始，一次往外擴一格最低的鄰格，長成一片湖；剩下的水量在另一個低窪處長成小池。
   // 這樣水域一定是「一個湖 + 最多一個小池」，不會散成一格一格的小水坑。
   const lowest = [...height.keys()].sort((a, b) => height[a] - height[b] || a - b);
@@ -227,7 +231,7 @@ function writeRivers(map, rivers) {
 
 // ---------- 3、4. 濕度與溫度 ----------
 function buildMoisture(rng, map) {
-  const dist = new Array(TOTAL).fill(Infinity), queue = [];
+  const dist = new Array((SIZE * SIZE)).fill(Infinity), queue = [];
   map.forEach((c, i) => { if (c.landform === 'water' || c.riverEdges.length) { dist[i] = 0; queue.push(i); } });
   for (let q = 0; q < queue.length; q++) {
     const i = queue[q], x = i % SIZE, y = Math.floor(i / SIZE);
@@ -238,7 +242,7 @@ function buildMoisture(rng, map) {
 }
 function buildTemperature(rng, height) {
   const angle = rng() * Math.PI * 2, c = (SIZE - 1) / 2;
-  const grad = Array.from({ length: TOTAL }, (_, i) => ((i % SIZE - c) * Math.cos(angle) + (Math.floor(i / SIZE) - c) * Math.sin(angle)));
+  const grad = Array.from({ length: (SIZE * SIZE) }, (_, i) => ((i % SIZE - c) * Math.cos(angle) + (Math.floor(i / SIZE) - c) * Math.sin(angle)));
   const lat = rankNormalize(grad), noise = coarseField(rng, 4);
   return height.map((h, i) => 0.55 * (1 - h) + 0.35 * lat[i] + 0.10 * noise[i]);   // 越大越熱
 }
@@ -308,7 +312,7 @@ function placeStart(rng, map) {
 // ---------- 7. 品質檢查 ----------
 function components(map, landform) {
   const seen = new Set(), sizes = [];
-  for (let i = 0; i < TOTAL; i++) {
+  for (let i = 0; i < (SIZE * SIZE); i++) {
     if (seen.has(i) || map[i].landform !== landform) continue;
     let n = 0; const st = [i]; seen.add(i);
     while (st.length) { const u = st.pop(); n++; for (const v of neighbors4(u % SIZE, Math.floor(u / SIZE))) if (!seen.has(v) && map[v].landform === landform) { seen.add(v); st.push(v); } }
@@ -355,19 +359,32 @@ export function evaluateMap(map) {
 }
 
 // ---------- 整合 ----------
-function buildOnce(seed, attempt) {
+// 一次嘗試拆成幾個階段（generator）：同步版直接跑完；非同步版在每個階段之間讓出執行權，畫面才能更新進度條
+const STAGES = ['地形與高度', '河流', '濕度與溫度', '地貌', '起始位置', '品質檢查'];
+function* buildSteps(seed, attempt) {
   const { height, landform } = buildLandforms(stream(seed, attempt, 1));                         // 1
-  const map = Array.from({ length: TOTAL }, (_, i) => ({
+  yield 1;
+  const map = Array.from({ length: (SIZE * SIZE) }, (_, i) => ({
     x: i % SIZE, y: Math.floor(i / SIZE), landform: landform[i], biome: landform[i] === 'water' ? 'water' : 'grassland',
     riverEdges: [], building: null, level: 1, stats: {}
   }));
   writeRivers(map, buildRivers(stream(seed, attempt, 2), height, landform));                    // 2
+  yield 2;
   const moisture = buildMoisture(stream(seed, attempt, 3), map);                                // 3
   const temperature = buildTemperature(stream(seed, attempt, 4), height);                       // 4
+  yield 3;
   assignBiomes(stream(seed, attempt, 5), map, height, moisture, temperature);                   // 5
+  yield 4;
   placeStart(stream(seed, attempt, 6), map);                                                    // 6
+  yield 5;
   return { map, report: evaluateMap(map) };                                                     // 7
 }
+function buildOnce(seed, attempt) {
+  const gen = buildSteps(seed, attempt);
+  let r; while (!(r = gen.next()).done);
+  return r.value;
+}
+const finish = (best, seed) => ({ map: best.map, seed, attempt: best.attempt, attempts: best.attempt + 1, ok: best.report.ok, checks: best.report.checks });   // 8
 
 export function generateMap(seed = randomSeed()) {
   seed = seed >>> 0;
@@ -377,5 +394,30 @@ export function generateMap(seed = randomSeed()) {
     if (!best || built.report.passed > best.report.passed) best = { ...built, attempt };
     if (built.report.ok) { best = { ...built, attempt }; break; }
   }
-  return { map: best.map, seed, attempt: best.attempt, attempts: best.attempt + 1, ok: best.report.ok, checks: best.report.checks };   // 8
+  return finish(best, seed);
+}
+
+// 同樣的結果，但每個階段之間會讓出執行權並回報進度：onProgress(0~1, 階段文字)。
+// 進度只增不減：品質檢查不合格要重做時，進度條停在原地等下一次嘗試追上。
+export async function generateMapAsync(seed = randomSeed(), onProgress = () => {}) {
+  seed = seed >>> 0;
+  const frame = () => new Promise(resolve => setTimeout(resolve, 0));
+  let best = null, shown = 0;
+  const report = (fraction, text) => { shown = Math.max(shown, Math.min(0.99, fraction)); onProgress(shown, text); };
+  for (let attempt = 0; attempt < MAP_CONFIG.maxAttempts; attempt++) {
+    const gen = buildSteps(seed, attempt);
+    const retry = attempt === 0 ? '' : `（第 ${attempt + 1} 次嘗試）`;
+    let step = 0, r;
+    report((attempt + step / STAGES.length) / (attempt + 1), STAGES[0] + retry);
+    await frame();
+    while (!(r = gen.next()).done) {
+      step = r.value;
+      report((attempt + step / STAGES.length) / (attempt + 1), STAGES[Math.min(step, STAGES.length - 1)] + retry);
+      await frame();
+    }
+    const built = r.value;
+    if (!best || built.report.passed > best.report.passed) best = { ...built, attempt };
+    if (built.report.ok) { best = { ...built, attempt }; break; }
+  }
+  return finish(best, seed);
 }

@@ -14,6 +14,7 @@
 import { CARDS, OUTPUTS, LANDFORM_NAMES, BIOME_NAMES, TECH_TREE, CULTURE_TREE } from './config.js';
 import { neighbors, buildingsWithin, countMatching, uniqueBuildingTypes, matchesTarget, targetList, riverEdgeCount } from './board.js';
 import { assignedWorkers } from './workers.js';
+import { UNIT_TYPES } from './units.js';   // 與 units.js 互相引用：兩邊都只在函式內使用，載入順序不影響
 
 const buildingInstances = cells => cells.reduce((total, cell) => total + (cell.building ? 1 : 0), 0);
 const matchingInstances = (cells, target, targetType) => cells.reduce((total, cell) =>
@@ -146,7 +147,9 @@ export const EFFECT_TYPES = {
 export const TREE_EFFECT_TYPES = {
   unlockBuilding: { title: '解鎖建築', needs: ['target'], optional: ['mode', 'replaces'] },
   unlockWonder:  { title: '解鎖奇觀', needs: ['target'], optional: [] },
+  unlockUnit:    { title: '解鎖可生產的單位', needs: ['target'], optional: [] },
   buildingBonus:  { title: '指定建築類型的加成（正值依工作人口；負值固定）', needs: ['output', 'amount'], optional: ['target', 'targetType'] },
+  unitWaterCrossing: { title: '單位可穿越水域（每格水域消耗 2 移動力）', needs: [], optional: [] },
   effectBoost:    { title: '強化指定建築或類型的某種效果', needs: ['effectType', 'amount'], optional: ['target', 'targetType'] }
 };
 
@@ -157,6 +160,10 @@ export function activeTreeEffects(){
     if(tree[id].unlocked) out.push(...(tree[id].effects || []));
   }
   return out;
+}
+// 是否已有科技 / 文化讓單位可以穿越水域（unitWaterCrossing）
+export function unitsCanCrossWater(){
+  return activeTreeEffects().some(e => e.type === 'unitWaterCrossing');
 }
 // 目前已解鎖的建築 id（來自科技 / 文化樹的 unlockBuilding）
 export function unlockedBuildingIds(){
@@ -188,7 +195,7 @@ export function describeTreeEffect(e) {
     case 'unlockWonder': {
       const wonder = CARDS[e.target];
       const name = wonder ? `${wonder.emoji} ${wonder.name}` : e.target;
-      return `解鎖奇觀 <span class="tree-wonder-link" data-target="${e.target}">${name}</span>（可在奇觀分頁開始建造）`;
+      return `解鎖奇觀 <span class="tree-wonder-link" data-target="${e.target}">${name}</span>（可在生產頁面用生產力建造）`;
     }
 
     case 'buildingBonus': {
@@ -209,6 +216,15 @@ export function describeTreeEffect(e) {
 
       return `強化 ${targetName} 的「${effectTitle}」效果 ${sign}${e.amount}`;
     }
+
+    case 'unlockUnit': {
+      const unit = UNIT_TYPES[e.target];
+      const name = unit ? `<span class="tree-building-link" data-target="unit:${e.target}">${unit.emoji} ${unit.name}</span>` : e.target;
+      return `解鎖單位【${name}】（可在生產頁面訓練）`;
+    }
+
+    case 'unitWaterCrossing':
+      return '單位可乘船穿越水域（每格水域消耗 2 移動力；開拓者仍不能在水上建城）';
 
     default:
       return '';
@@ -300,7 +316,7 @@ const signed = n => (n > 0 ? '+' : '') + n;
 const ORDER = ['capacity', 'turn', 'build', 'score'];
 function resultPart(e, spec){
   const o = OUTPUTS[e.output];
-  const perWorker = e.amount < 0 ? '（固定值）' : spec.phase !== 'build' && !['population', 'maxFood'].includes(e.output) ? '（每位工作者）' : '';
+  const perWorker = e.amount < 0 ? '（固定值）' : '';
   if(!o) return { order: 'turn', prefix: '', body: `${e.output} ${signed(e.amount)}${perWorker}` };
   if(o.group === 'score') return { order: 'score', prefix: '', body: `${o.label} ${signed(e.amount)}${perWorker}` };
   if(o.group === 'capacity') return { order: 'capacity', prefix: '', body: `${o.label} ${signed(e.amount)}${perWorker}` };
